@@ -90,7 +90,7 @@ impl MacOsVirtualizationProvider {
             dir: target.dir,
             generation: target.generation,
             config: target.config,
-            image: &locked_image.layout,
+            image: &locked_image.snapshot,
             control_socket,
         };
         let launch_path = prepare_launch_files(spec, target.host)?;
@@ -240,7 +240,7 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         let _lock = acquire_instance_lock_in(&self.paths.instance_root())?;
         let img_lock = crate::download::acquire_image_cache_lock(&self.paths.image_dir(), &self.cancelled)?;
         let ctx = ImageResolveCtx { paths: &self.paths, cache: &self.last_verified, cancelled: &self.cancelled };
-        resolve_base_image_cached(ctx, None, on_progress, &img_lock).map(|img| Some(img.layout))
+        resolve_base_image_cached(ctx, None, on_progress, &img_lock).map(|img| Some(img.snapshot.layout))
     }
     fn start(&self, config: &SandboxConfig, host: &HostIdentity) -> Result<SandboxStatus, SandboxError> {
         self.start_prepared_with_progress(StartRequest { config, host, base_image: None }, &mut |_| {})

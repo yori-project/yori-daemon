@@ -21,7 +21,7 @@ pub fn inspect_active_state(
         validate_persisted_legacy_dir(&existing, paths)?;
         return Ok(existing);
     }
-    check_no_orphaned_generations(paths)?;
+    check_no_orphaned_generations(paths, &is_legacy_live)?;
     // Keep read-only inspection and live legacy VM shutdown independent of
     // unreadable legacy config directories; `pending_legacy_config_problem`
     // surfaces the error and `ensure_migrated_state` still fails closed.
@@ -72,7 +72,7 @@ pub fn ensure_migrated_state(
         }
         return Ok(existing);
     }
-    check_no_orphaned_generations(paths)?;
+    check_no_orphaned_generations(paths, &is_legacy_live)?;
     let legacy_dir = detect_legacy_instance(paths, is_legacy_live)?;
     let imported_cfg = import_legacy_config_if_needed(paths, legacy_dir.is_some())?;
     match legacy_dir {
@@ -106,20 +106,54 @@ fn legacy_active_state(legacy_dir: PathBuf, legacy_config_pending: bool) -> Acti
     }
 }
 
-fn detect_legacy_instance(
+/// Detect an unredirected legacy v0.2.x sandbox instance directory under
+/// `YORI_APP_HOME/sandbox/default` (either running or holding persisted files).
+pub fn detect_legacy_instance(
     paths: &SandboxPaths,
     is_legacy_live: impl Fn(&Path) -> bool,
 ) -> Result<Option<PathBuf>, SandboxError> {
     let Some(dir) = paths.legacy_instance_dir() else { return Ok(None) };
-    if !inspect_path_kind(&dir, true)? {
+    if !ensure_unredirected_legacy_dir(&dir)? {
         return Ok(None);
     }
     reject_scratch_pointing_at_real_legacy(&dir, paths)?;
     Ok((is_legacy_live(&dir) || has_legacy_files(&dir)?).then_some(dir))
 }
 
-/// Ensure a persisted `legacy_dir` belongs to this daemon home and (for scratch
-/// homes) never symlinks into the real user's desktop Yori sandbox installation.
+/// Detect an unredirected legacy v0.2.x sandbox instance using `vm.lock` probing.
+pub fn detect_legacy_instance_with_lock(paths: &SandboxPaths) -> Result<Option<PathBuf>, SandboxError> {
+    detect_legacy_instance(paths, crate::macos_locks::is_vm_lock_held_in)
+}
+
+/// Verify that a legacy instance directory (and its immediate `sandbox` parent)
+/// is not a symlink or non-directory. Returns `Ok(false)` when absent.
+pub(crate) fn ensure_unredirected_legacy_dir(legacy_dir: &Path) -> Result<bool, SandboxError> {
+    if let Some(parent) = legacy_dir.parent()
+        && !check_unredirected_dir(parent, "legacy sandbox parent")?
+    {
+        return Ok(false);
+    }
+    check_unredirected_dir(legacy_dir, "legacy sandbox directory")
+}
+
+fn check_unredirected_dir(path: &Path, label: &str) -> Result<bool, SandboxError> {
+    let meta = match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(SandboxError::Io(format!("inspect {label} {}: {e}", path.display()))),
+        Ok(m) => m,
+    };
+    if meta.file_type().is_symlink() {
+        return Err(SandboxError::Config(format!("refusing to use symlinked {label} {}", path.display())));
+    }
+    if !meta.file_type().is_dir() {
+        return Err(SandboxError::Config(format!("{label} {} is not a directory", path.display())));
+    }
+    Ok(true)
+}
+
+/// Ensure a persisted `legacy_dir` belongs to this daemon home, is not a
+/// symlinked directory, and (for scratch homes) never points into the real
+/// user's desktop Yori sandbox installation.
 pub fn validate_persisted_legacy_dir(state: &ActiveState, paths: &SandboxPaths) -> Result<(), SandboxError> {
     let Some(legacy) = state.legacy_dir.as_deref() else { return Ok(()) };
     if !paths.legacy_instance_dir().as_deref().is_some_and(|allowed| same_or_canonical(legacy, allowed)) {
@@ -127,6 +161,7 @@ pub fn validate_persisted_legacy_dir(state: &ActiveState, paths: &SandboxPaths) 
             "persisted legacy sandbox path does not belong to this home; restore YORI_APP_HOME or inspect active.json before resetting".into(),
         ));
     }
+    let _ = ensure_unredirected_legacy_dir(legacy)?;
     reject_scratch_pointing_at_real_legacy(legacy, paths)
 }
 
@@ -135,7 +170,7 @@ pub fn validate_persisted_legacy_dir(state: &ActiveState, paths: &SandboxPaths) 
 /// bypass host-admission blocking or machine classification on startup.
 pub fn discover_legacy_identity_key(paths: &SandboxPaths) -> Option<yori_net::PublicKey> {
     let dir = paths.legacy_instance_dir()?;
-    if !inspect_path_kind(&dir, true).ok().unwrap_or(false)
+    if !ensure_unredirected_legacy_dir(&dir).ok().unwrap_or(false)
         || reject_scratch_pointing_at_real_legacy(&dir, paths).is_err()
     {
         return None;
@@ -226,9 +261,17 @@ fn same_or_canonical(a: &Path, b: &Path) -> bool {
     a == b || matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(ca), Ok(cb)) if ca == cb)
 }
 
-fn check_no_orphaned_generations(paths: &SandboxPaths) -> Result<(), SandboxError> {
+fn check_no_orphaned_generations(
+    paths: &SandboxPaths,
+    is_legacy_live: &impl Fn(&Path) -> bool,
+) -> Result<(), SandboxError> {
     let gens = try_find_existing_generations(&paths.instance_root())?;
     let Some(&max_gen) = gens.last() else { return Ok(()) };
+    if detect_legacy_instance(paths, is_legacy_live)?.is_some() {
+        return Err(SandboxError::RecoveryRequired(format!(
+            "sandbox metadata (active.json) is missing while both generation gen-{max_gen} and a legacy sandbox exist on disk; run Reset disk with --all-generations to recover"
+        )));
+    }
     Err(SandboxError::RecoveryRequired(format!(
         "sandbox metadata (active.json) is missing while generation gen-{max_gen} exists on disk; run Reset disk to recover"
     )))

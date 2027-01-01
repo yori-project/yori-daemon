@@ -85,19 +85,12 @@ impl Daemon {
         }
         let Some(intent) = active.intent.clone() else { return };
         match intent {
-            LifecycleIntent::Resetting { generation, public_key, extra_public_keys, orphan_only, .. } => {
+            LifecycleIntent::Resetting { generation, public_key, extra_public_keys, .. } => {
                 let Some((op_id, action)) = reset_op else {
                     log!(self.config.log, "yori: leaving incomplete sandbox reset in RecoveryRequired until confirmed");
                     return;
                 };
-                let reset = ResetRecovery {
-                    active,
-                    generation,
-                    public_key,
-                    extra_keys: extra_public_keys,
-                    orphan_only,
-                    reset_op,
-                };
+                let reset = ResetRecovery { active, generation, public_key, extra_keys: extra_public_keys, reset_op };
                 let res = self.finish_reset_intent(mgr, reset).await;
                 self.record_recovered_reset_outcome(mgr, op_id, action, res);
             }
@@ -208,26 +201,9 @@ impl Daemon {
     }
 
     async fn finish_reset_intent(&self, mgr: &Arc<SandboxManager>, reset: ResetRecovery) -> Result<()> {
-        let ResetRecovery { active, generation, public_key: key, extra_keys, orphan_only, reset_op } = reset;
+        let active_matches = self.validate_reset_recovery(mgr, &reset)?;
+        let ResetRecovery { active, generation, public_key: key, extra_keys, reset_op, .. } = reset;
         let is_legacy = active.legacy_dir.is_some();
-        let active_matches = !orphan_only && active.active_generation == Some(generation);
-        let orphan_only_sweep = orphan_only && active.active_generation.is_none();
-        if !active_matches && !orphan_only_sweep {
-            let why = if orphan_only {
-                format!(
-                    "conflicting orphan-only sandbox reset intent alongside active generation {:?}; inspect active.json before resetting",
-                    active.active_generation
-                )
-            } else {
-                format!(
-                    "stale sandbox reset intent for generation {generation} does not match active generation {:?}; inspect active.json before resetting",
-                    active.active_generation
-                )
-            };
-            log!(self.config.log, "yori: {why}");
-            self.record_auth_failure(SandboxPhase::RecoveryRequired, why.clone());
-            bail!(why);
-        }
         let m = mgr.clone();
         let stopped = tokio::task::spawn_blocking(move || m.stop())
             .await
@@ -378,8 +354,19 @@ struct ResetRecovery {
     generation: u64,
     public_key: Option<String>,
     extra_keys: Vec<String>,
-    orphan_only: bool,
     reset_op: Option<(u64, yori_sandbox::OperationKind)>,
+}
+
+impl Daemon {
+    fn validate_reset_recovery(&self, mgr: &SandboxManager, reset: &ResetRecovery) -> Result<bool> {
+        let res = super::op_state::validate_reset_recovery_target(mgr, &reset.active);
+        if let Err(err) = &res {
+            let why = err.to_string();
+            log!(self.config.log, "yori: {why}");
+            self.record_auth_failure(SandboxPhase::RecoveryRequired, why);
+        }
+        res
+    }
 }
 
 fn resolve_persisted_sandbox_key(active: &ActiveState, paths: &SandboxPaths) -> Option<yori_net::PublicKey> {

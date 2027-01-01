@@ -22,6 +22,25 @@ pub(super) fn reset_generation_matches(active: &ActiveState, expected: Option<u6
 pub(super) fn synthetic_recovery_reset_state(mgr: &SandboxManager) -> Result<ActiveState> {
     let gens = yori_sandbox::instance::try_find_existing_generations(&mgr.paths().instance_root())?;
     let max_gen = gens.last().copied().unwrap_or(0);
+    if let Some(legacy_dir) = yori_sandbox::instance::detect_legacy_instance_with_lock(mgr.paths())? {
+        let legacy_key = yori_sandbox::instance::discover_legacy_identity_key(mgr.paths()).map(|k| k.to_string());
+        let extra_public_keys: Vec<String> =
+            mgr.orphaned_generation_keys().into_iter().filter(|k| legacy_key.as_deref() != Some(k.as_str())).collect();
+        return Ok(ActiveState {
+            next_generation: max_gen.max(1).saturating_add(1),
+            active_generation: Some(1),
+            legacy_dir: Some(legacy_dir),
+            intent: Some(LifecycleIntent::Resetting {
+                generation: 1,
+                public_key: legacy_key,
+                extra_public_keys,
+                sweep_generations: gens,
+                orphan_only: false,
+            }),
+            enrolled_public_key: None,
+            ..ActiveState::default()
+        });
+    }
     let primary_key = gens.last().copied().and_then(|g| mgr.generation_public_key(g));
     let extra_public_keys: Vec<String> =
         mgr.orphaned_generation_keys().into_iter().filter(|k| primary_key.as_deref() != Some(k.as_str())).collect();
@@ -131,32 +150,35 @@ fn plan_missing_metadata_reset(mgr: &SandboxManager, expected_generation: Option
         bail!("sandbox generation changed; refresh and retry Reset disk");
     }
     let synthetic = synthetic_recovery_reset_state(mgr)?;
-    if expected_generation.is_some()
-        && let Some(LifecycleIntent::Resetting { sweep_generations, .. }) = &synthetic.intent
-        && !sweep_generations.is_empty()
-    {
+    if expected_generation.is_some() && synthetic.intent.is_some() {
         bail!(
-            "sandbox metadata (active.json) is missing while orphaned generation(s) {:?} exist on disk; pass --all-generations to wipe every generation",
-            sweep_generations
+            "sandbox metadata (active.json) is missing while orphaned sandbox data exists on disk; pass --all-generations to wipe every generation"
         );
     }
-    let unidentified = match &synthetic.intent {
-        Some(LifecycleIntent::Resetting { sweep_generations, .. }) => {
-            sweep_generations.iter().any(|&g| mgr.generation_public_key(g).is_none())
-        }
-        _ => false,
-    };
-    let keys = dedup_parsed_keys(mgr.orphaned_generation_keys());
+    let (keys, unidentified) = missing_metadata_reset_keys(mgr, &synthetic);
+    let generation = synthetic.active_generation;
+    let is_legacy = synthetic.legacy_dir.is_some();
     let state_to_commit = synthetic.intent.is_some().then_some(synthetic);
     Ok(PlannedReset {
-        generation: None,
-        is_legacy: false,
+        generation,
+        is_legacy,
         keys,
         state_to_commit,
         sweep_unidentified_sandbox_machines: unidentified,
         preserved_keys: Vec::new(),
         preserved_has_unidentified: false,
     })
+}
+
+fn missing_metadata_reset_keys(mgr: &SandboxManager, synthetic: &ActiveState) -> (Vec<yori_net::PublicKey>, bool) {
+    let Some(LifecycleIntent::Resetting { public_key, extra_public_keys, sweep_generations, .. }) = &synthetic.intent
+    else {
+        return (Vec::new(), false);
+    };
+    let unidentified = (synthetic.legacy_dir.is_some() && public_key.is_none())
+        || sweep_generations.iter().any(|&g| mgr.generation_public_key(g).is_none());
+    let keys = dedup_parsed_keys(public_key.iter().chain(extra_public_keys.iter()).cloned());
+    (keys, unidentified)
 }
 
 fn resolve_primary_reset_key(active: &ActiveState, paths: &yori_sandbox::SandboxPaths) -> Option<String> {

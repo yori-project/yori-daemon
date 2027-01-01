@@ -3,7 +3,7 @@
 
 use crate::config::{MountSpec, NetworkMode, SandboxConfig, SandboxPaths, atomic_write_private};
 use crate::identity::{IdentityLoad, derive_key_fingerprint};
-use crate::image::{BaseImageLayout, ImageStatus, boot_config_hash, inspect_base_image_quick};
+use crate::image::{ImageStatus, VerifiedImageSnapshot, boot_config_hash, inspect_base_image_quick};
 use crate::instance::ActiveState;
 use crate::protocol::{ControlRequest, ControlResponse, send_request};
 use crate::provider::{CloneOutcome, CloneTarget, HostIdentity, SandboxError, SandboxPhase, SandboxStatus};
@@ -47,7 +47,7 @@ pub(crate) struct LaunchSpecInput<'a> {
     pub dir: &'a Path,
     pub generation: u64,
     pub config: &'a SandboxConfig,
-    pub image: &'a BaseImageLayout,
+    pub image: &'a VerifiedImageSnapshot,
     pub control_socket: PathBuf,
 }
 
@@ -57,12 +57,18 @@ pub(crate) fn prepare_launch_files(input: LaunchSpecInput<'_>, host: &HostIdenti
     crate::clone_pack::try_sweep_abandoned_clone_staging(&input.dir.join("staging"));
     create_config_if_absent(&input.paths.config_file(), input.config)?;
     let seed_dir = SandboxPaths::seed_dir_in(input.dir);
-    crate::image::check_image_supports_host_key(input.dir, &host.public_key, &input.image.version)?;
+    crate::image::check_image_supports_host_key(input.dir, &host.public_key, &input.image.layout.version)?;
     let disk = SandboxPaths::disk_image_in(input.dir);
-    crate::image::ensure_instance_disk(&input.image.rootfs, &disk, input.config.disk_gib)?;
-    let (pinned_kernel, pinned_initrd) = crate::image::pin_boot_image_files(input.dir, input.image)?;
+    crate::image_disk::ensure_instance_disk_verified(
+        &input.image.layout.rootfs,
+        &disk,
+        input.config.disk_gib,
+        Some((input.image.rootfs_stamp(), &input.image.digests.rootfs_sha256)),
+    )?;
+    let (pinned_kernel, pinned_initrd) =
+        crate::image::pin_boot_image_files(input.dir, &input.image.layout, Some(&input.image.digests))?;
     crate::image::stage_seed_dir_in(&seed_dir, input.config, host)?;
-    crate::image::verify_image_supports_seed_keys(&seed_dir, &input.image.version)?;
+    crate::image::verify_image_supports_seed_keys(&seed_dir, &input.image.layout.version)?;
     write_launch_spec(input, pinned_kernel, pinned_initrd)
 }
 

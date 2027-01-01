@@ -293,5 +293,9 @@ pub(crate) fn stop_all_generations_in(paths: &SandboxPaths, control_timeout: Dur
         let target = StopTarget { generation: Some(gen_id), allow_legacy_v1: false };
         stop_supervisor_in(&paths.generation_dir(gen_id), target, control_timeout)?;
     }
+    if let Some(legacy_dir) = crate::migration::detect_legacy_instance(paths, is_vm_lock_held_in)? {
+        let target = StopTarget { generation: Some(1), allow_legacy_v1: true };
+        stop_supervisor_in(&legacy_dir, target, control_timeout)?;
+    }
     Ok(())
 }

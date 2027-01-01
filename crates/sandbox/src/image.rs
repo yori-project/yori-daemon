@@ -69,26 +69,87 @@ pub fn inspect_base_image(image_dir: &Path) -> ImageStatus {
 }
 
 pub(crate) fn inspect_base_image_with_policy(image_dir: &Path, allow_unsigned: bool) -> ImageStatus {
-    inspect_with_mode(image_dir, true, allow_unsigned)
+    match inspect_base_image_verified(image_dir, allow_unsigned) {
+        VerifiedImageStatus::Ready(snap) => ImageStatus::Ready(snap.layout),
+        VerifiedImageStatus::Missing(why) => ImageStatus::Missing(why),
+        VerifiedImageStatus::Corrupt(why) => ImageStatus::Corrupt(why),
+    }
+}
+
+/// Verified image status binding `BaseImageLayout` to the exact file stamps
+/// and manifest digests hashed during verification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum VerifiedImageStatus {
+    Ready(Box<VerifiedImageSnapshot>),
+    Missing(String),
+    Corrupt(String),
+}
+
+pub(crate) fn inspect_base_image_verified(image_dir: &Path, allow_unsigned: bool) -> VerifiedImageStatus {
+    let (manifest_path, sig_path) = (image_dir.join(IMAGE_MANIFEST_FILE), image_dir.join(IMAGE_MANIFEST_SIG_FILE));
+    let manifest_stamp = file_stamp(&manifest_path);
+    let sig_stamp = (!allow_unsigned).then(|| file_stamp(&sig_path)).flatten();
+    let manifest = match load_and_verify_manifest(image_dir, allow_unsigned) {
+        Ok(m) => m,
+        Err(status) => return status,
+    };
+    let snap = match validate_manifest_files_verified(image_dir, &manifest) {
+        Ok(s) => s,
+        Err(status) => return status,
+    };
+    if manifest_stamp.is_none() || file_stamp(&manifest_path) != manifest_stamp {
+        return VerifiedImageStatus::Corrupt("image manifest changed on disk during verification".into());
+    }
+    if !allow_unsigned && (sig_stamp.is_none() || file_stamp(&sig_path) != sig_stamp) {
+        return VerifiedImageStatus::Corrupt("image manifest signature changed on disk during verification".into());
+    }
+    VerifiedImageStatus::Ready(Box::new(snap))
 }
 
 fn inspect_with_mode(image_dir: &Path, hash_files: bool, allow_unsigned: bool) -> ImageStatus {
+    if hash_files {
+        return inspect_base_image_with_policy(image_dir, allow_unsigned);
+    }
+    match inspect_quick_with_digests(image_dir, allow_unsigned) {
+        Ok((layout, _)) => ImageStatus::Ready(layout),
+        Err(status) => status,
+    }
+}
+
+fn inspect_quick_with_digests(
+    image_dir: &Path,
+    allow_unsigned: bool,
+) -> Result<(BaseImageLayout, ImageDigests), ImageStatus> {
+    let manifest = load_and_verify_manifest(image_dir, allow_unsigned).map_err(|s| match s {
+        VerifiedImageStatus::Missing(m) => ImageStatus::Missing(m),
+        VerifiedImageStatus::Corrupt(m) => ImageStatus::Corrupt(m),
+        VerifiedImageStatus::Ready(snap) => ImageStatus::Ready(snap.layout),
+    })?;
+    let (layout, digests) = resolve_manifest_paths(image_dir, &manifest).map_err(ImageStatus::Corrupt)?;
+    for (label, path) in [("kernel", &layout.kernel), ("initrd", &layout.initrd), ("rootfs", &layout.rootfs)] {
+        if !path.is_file() {
+            return Err(ImageStatus::Missing(format!("{label} missing ({})", path.display())));
+        }
+    }
+    Ok((layout, digests))
+}
+
+fn load_and_verify_manifest(image_dir: &Path, allow_unsigned: bool) -> Result<ImageManifest, VerifiedImageStatus> {
     let manifest_path = image_dir.join(IMAGE_MANIFEST_FILE);
     let raw = match fs::read(&manifest_path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return ImageStatus::Missing(format!("base sandbox image not installed at {}", image_dir.display()));
+            return Err(VerifiedImageStatus::Missing(format!(
+                "base sandbox image not installed at {}",
+                image_dir.display()
+            )));
         }
-        Err(e) => return ImageStatus::Corrupt(format!("could not read {}: {e}", manifest_path.display())),
+        Err(e) => return Err(VerifiedImageStatus::Corrupt(format!("could not read {}: {e}", manifest_path.display()))),
     };
     if let Err(why) = verify_manifest_signature(image_dir, &raw, allow_unsigned) {
-        return ImageStatus::Corrupt(why);
+        return Err(VerifiedImageStatus::Corrupt(why));
     }
-    let manifest: ImageManifest = match serde_json::from_slice(&raw) {
-        Ok(m) => m,
-        Err(e) => return ImageStatus::Corrupt(format!("invalid image manifest: {e}")),
-    };
-    validate_manifest_files(image_dir, &manifest, hash_files)
+    serde_json::from_slice(&raw).map_err(|e| VerifiedImageStatus::Corrupt(format!("invalid image manifest: {e}")))
 }
 
 fn verify_manifest_signature(image_dir: &Path, raw_manifest: &[u8], allow_unsigned: bool) -> Result<(), String> {
@@ -128,42 +189,84 @@ fn parse_semver_prefix(version: &str) -> Option<(u64, u64, u64)> {
     Some((major, minor, patch))
 }
 
-fn validate_manifest_files(image_dir: &Path, manifest: &ImageManifest, hash_files: bool) -> ImageStatus {
+fn resolve_manifest_paths(
+    image_dir: &Path,
+    manifest: &ImageManifest,
+) -> Result<(BaseImageLayout, ImageDigests), String> {
     if manifest.arch != "aarch64" {
-        return ImageStatus::Corrupt(format!("unexpected image arch '{}'", manifest.arch));
+        return Err(format!("unexpected image arch '{}'", manifest.arch));
     }
     for name in [&manifest.kernel, &manifest.initrd, &manifest.rootfs] {
         if !is_safe_guest_name(name) {
-            return ImageStatus::Corrupt(format!("unsafe manifest file name '{name}'"));
+            return Err(format!("unsafe manifest file name '{name}'"));
         }
     }
-    let kernel = image_dir.join(&manifest.kernel);
-    let initrd = image_dir.join(&manifest.initrd);
-    let rootfs = image_dir.join(&manifest.rootfs);
-    for (label, path, expected) in [
-        ("kernel", &kernel, &manifest.kernel_sha256),
-        ("initrd", &initrd, &manifest.initrd_sha256),
-        ("rootfs", &rootfs, &manifest.rootfs_sha256),
-    ] {
-        if !path.is_file() {
-            return ImageStatus::Missing(format!("{label} missing ({})", path.display()));
-        }
-        if hash_files {
-            match sha256_file(path) {
-                Ok(actual) if actual.eq_ignore_ascii_case(expected) => {}
-                Ok(actual) => {
-                    return ImageStatus::Corrupt(format!("{label} digest mismatch: expected {expected}, got {actual}"));
-                }
-                Err(e) => return ImageStatus::Corrupt(format!("could not read {label}: {e}")),
-            }
+    let layout = BaseImageLayout {
+        version: manifest.version.clone(),
+        kernel: image_dir.join(&manifest.kernel),
+        initrd: image_dir.join(&manifest.initrd),
+        rootfs: image_dir.join(&manifest.rootfs),
+    };
+    let digests = ImageDigests {
+        kernel_sha256: manifest.kernel_sha256.clone(),
+        initrd_sha256: manifest.initrd_sha256.clone(),
+        rootfs_sha256: manifest.rootfs_sha256.clone(),
+    };
+    Ok((layout, digests))
+}
+
+fn validate_manifest_files_verified(
+    image_dir: &Path,
+    manifest: &ImageManifest,
+) -> Result<VerifiedImageSnapshot, VerifiedImageStatus> {
+    let (layout, digests) = resolve_manifest_paths(image_dir, manifest).map_err(VerifiedImageStatus::Corrupt)?;
+    let k_stamp = verify_file_digest_and_stamp("kernel", &layout.kernel, &digests.kernel_sha256)?;
+    let i_stamp = verify_file_digest_and_stamp("initrd", &layout.initrd, &digests.initrd_sha256)?;
+    let r_stamp = verify_file_digest_and_stamp("rootfs", &layout.rootfs, &digests.rootfs_sha256)?;
+    // Re-check earlier stamps after the longer rootfs hash so an external
+    // writer replacing kernel/initrd mid-verification is never cached.
+    let stamps = [k_stamp, i_stamp, r_stamp];
+    for ((label, path), want) in
+        [("kernel", &layout.kernel), ("initrd", &layout.initrd), ("rootfs", &layout.rootfs)].into_iter().zip(&stamps)
+    {
+        if file_stamp(path).as_ref() != Some(want) {
+            return Err(VerifiedImageStatus::Corrupt(format!("{label} changed on disk during verification")));
         }
     }
-    ImageStatus::Ready(BaseImageLayout { version: manifest.version.clone(), kernel, initrd, rootfs })
+    Ok(VerifiedImageSnapshot { layout, digests, stamps })
+}
+
+fn verify_file_digest_and_stamp(label: &str, path: &Path, expected: &str) -> Result<FileStamp, VerifiedImageStatus> {
+    let mut file = match File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(VerifiedImageStatus::Missing(format!("{label} missing ({})", path.display())));
+        }
+        Err(e) => return Err(VerifiedImageStatus::Corrupt(format!("could not read {label}: {e}"))),
+    };
+    let Some(before) = file_stamp_of_file(&file) else {
+        return Err(VerifiedImageStatus::Missing(format!("{label} missing ({})", path.display())));
+    };
+    let actual = sha256_open_file(&mut file)
+        .map_err(|e| VerifiedImageStatus::Corrupt(format!("could not read {label}: {e}")))?;
+    if !actual.eq_ignore_ascii_case(expected) {
+        return Err(VerifiedImageStatus::Corrupt(format!(
+            "{label} digest mismatch: expected {expected}, got {actual}"
+        )));
+    }
+    if file_stamp_of_file(&file).as_ref() != Some(&before) || file_stamp(path).as_ref() != Some(&before) {
+        return Err(VerifiedImageStatus::Corrupt(format!("{label} changed on disk during verification")));
+    }
+    Ok(before)
 }
 
 /// Compute lowercase hex SHA-256 of a file in streaming 64 KiB chunks.
 pub fn sha256_file(path: &Path) -> std::io::Result<String> {
     let mut file = File::open(path)?;
+    sha256_open_file(&mut file)
+}
+
+fn sha256_open_file(file: &mut File) -> std::io::Result<String> {
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
     loop {
@@ -215,17 +318,27 @@ fn hex_lower(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// File metadata stamp used under [`crate::image_publish::ImageCacheLock`] to
-/// confirm a recently SHA-256-verified base image has not been replaced on disk
-/// before launch, avoiding a duplicate 1.5 GiB rootfs re-hash on cold starts.
+/// SHA-256 digests from the signed manifest for a verified base image.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ImageDigests {
+    pub kernel_sha256: String,
+    pub initrd_sha256: String,
+    pub rootfs_sha256: String,
+}
+
+/// File metadata stamp captured from the exact file descriptors hashed during
+/// verification, used under [`crate::image_publish::ImageCacheLock`] to avoid
+/// a duplicate 1.5 GiB rootfs re-hash on cold starts without trusting writes
+/// that happened during or after hashing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct VerifiedImageSnapshot {
     pub layout: BaseImageLayout,
+    pub digests: ImageDigests,
     stamps: [FileStamp; 3],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct FileStamp {
+pub(crate) struct FileStamp {
     len: u64,
     modified: Option<std::time::SystemTime>,
     dev: u64,
@@ -233,26 +346,40 @@ struct FileStamp {
 }
 
 impl VerifiedImageSnapshot {
-    pub(crate) fn capture(layout: BaseImageLayout) -> Option<Self> {
-        let stamps = [file_stamp(&layout.kernel)?, file_stamp(&layout.initrd)?, file_stamp(&layout.rootfs)?];
-        Some(Self { layout, stamps })
+    #[cfg(test)]
+    pub(crate) fn unverified_for_test(layout: BaseImageLayout) -> Self {
+        let zero = FileStamp { len: 0, modified: None, dev: 0, ino: 0 };
+        let digests =
+            ImageDigests { kernel_sha256: String::new(), initrd_sha256: String::new(), rootfs_sha256: String::new() };
+        Self { layout, digests, stamps: [zero.clone(), zero.clone(), zero] }
     }
 
-    pub(crate) fn matches_disk(&self, expected: &BaseImageLayout) -> bool {
+    pub(crate) fn rootfs_stamp(&self) -> &FileStamp {
+        &self.stamps[2]
+    }
+
+    pub(crate) fn matches_disk(&self, expected: &BaseImageLayout, allow_unsigned: bool) -> bool {
         if &self.layout != expected {
             return false;
         }
-        let Some(current) = Self::capture(expected.clone()) else { return false };
-        if current.stamps != self.stamps {
+        let current = [file_stamp(&expected.kernel), file_stamp(&expected.initrd), file_stamp(&expected.rootfs)];
+        if !current.iter().zip(&self.stamps).all(|(cur, want)| cur.as_ref() == Some(want)) {
             return false;
         }
         let Some(dir) = expected.kernel.parent() else { return false };
-        matches!(inspect_base_image_quick(dir), ImageStatus::Ready(q) if q == *expected)
+        matches!(inspect_quick_with_digests(dir, allow_unsigned), Ok((q, d)) if q == *expected && d == self.digests)
     }
 }
 
-fn file_stamp(path: &Path) -> Option<FileStamp> {
-    let meta = fs::metadata(path).ok()?;
+pub(crate) fn file_stamp(path: &Path) -> Option<FileStamp> {
+    file_stamp_from_meta(&fs::metadata(path).ok()?)
+}
+
+fn file_stamp_of_file(file: &File) -> Option<FileStamp> {
+    file_stamp_from_meta(&file.metadata().ok()?)
+}
+
+fn file_stamp_from_meta(meta: &fs::Metadata) -> Option<FileStamp> {
     if !meta.is_file() {
         return None;
     }

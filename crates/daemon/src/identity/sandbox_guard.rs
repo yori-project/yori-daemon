@@ -49,3 +49,28 @@ impl SandboxGrantShape {
             || (now.has_relay && !self.has_relay)
     }
 }
+
+impl super::Identity {
+    /// Whether `key` is blocked from host authorization as a managed sandbox
+    /// key (either persisted as `is_sandbox` in `trust.json` or blocked in memory).
+    pub fn is_blocked_sandbox_key(&self, key: &PublicKey) -> bool {
+        if self.blocked_sandbox_key.lock().unwrap().as_ref() == Some(key) {
+            return true;
+        }
+        self.read(|t| t.machine(key).is_some_and(|m| m.is_sandbox)).unwrap_or(false)
+    }
+
+    /// Who the trust store effectively gives a role in `session`, excluding
+    /// any key blocked as a managed sandbox (persisted or in memory).
+    pub fn effective_roles_in(&self, session: u64) -> Option<yori_net::trust::RolesIn> {
+        let blocked = *self.blocked_sandbox_key.lock().unwrap();
+        self.read(|t| {
+            let mut roles = t.roles_in(session)?;
+            let allowed = |k: &PublicKey| blocked.as_ref() != Some(k) && !t.machine(k).is_some_and(|m| m.is_sandbox);
+            roles.owners.retain(allowed);
+            roles.members.retain(|(k, _)| allowed(k));
+            Some(roles)
+        })
+        .flatten()
+    }
+}

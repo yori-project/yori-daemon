@@ -57,9 +57,9 @@ impl Daemon {
     /// can't be read (left alone), or holds an entry that may give a role
     /// there that this release can't read (`Trust::roles_in`): nobody's
     /// role is known then, to have or to have lost.
-    fn chat_roles(&self, session: u64) -> Option<Roles> {
+    pub(crate) fn chat_roles(&self, session: u64) -> Option<Roles> {
         let key = |key: &yori_net::PublicKey| *key.as_bytes();
-        let given = self.identity.read(|trust| trust.roles_in(session)).flatten()?;
+        let given = self.identity.effective_roles_in(session)?;
         let devices = given.owners.iter().map(key);
         let members = given.members.iter().map(|(member, role)| (key(member), Role::from(*role)));
         let mut owners: BTreeSet<ChatDevice> = devices.collect();
@@ -67,6 +67,9 @@ impl Daemon {
         let owned = owners.iter().map(|owner| (*owner, Role::Owner));
         let mut with_a_role: BTreeMap<ChatDevice, Role> = members.chain(owned).collect();
         for (keyed, grant) in self.trust.keyed.lock().unwrap().iter() {
+            if yori_net::PublicKey::from_bytes(*keyed).is_ok_and(|pk| self.identity.is_blocked_sandbox_key(&pk)) {
+                continue;
+            }
             let Some(role) = grant.role_in(session) else { continue };
             if grant.owns_machine() {
                 owners.insert(*keyed);

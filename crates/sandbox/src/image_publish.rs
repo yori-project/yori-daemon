@@ -3,8 +3,8 @@
 use crate::config::SandboxPaths;
 use crate::download::download_signed_image_locked;
 use crate::image::{
-    BaseImageLayout, IMAGE_MANIFEST_FILE, IMAGE_MANIFEST_SIG_FILE, ImageStatus, VerifiedImageSnapshot,
-    allow_unsigned_dev_images, base_image_is_current, inspect_base_image, inspect_base_image_with_policy,
+    BaseImageLayout, IMAGE_MANIFEST_FILE, IMAGE_MANIFEST_SIG_FILE, VerifiedImageSnapshot, VerifiedImageStatus,
+    allow_unsigned_dev_images, base_image_is_current, inspect_base_image_verified,
 };
 #[cfg(test)]
 pub(crate) use crate::image_lock::acquire_image_cache_lock_with_timeout;
@@ -23,7 +23,7 @@ const BACKUP_OWNER_MARKER: &str = ".yori-image-backup";
 /// Verified base image paired with the optional legacy cache lock that supplied it,
 /// keeping the legacy cache serialized until `prepare_launch_files` finishes pinning.
 pub(crate) struct LockedBaseImage {
-    pub layout: BaseImageLayout,
+    pub snapshot: VerifiedImageSnapshot,
     _legacy_lock: Option<ImageCacheLock>,
 }
 
@@ -53,16 +53,17 @@ pub(crate) fn resolve_base_image_cached_with_policy(
     recover_interrupted_image_publish(&image_dir, img_lock);
     if let Some(pre) = preverified {
         let legacy_lock = lock_legacy_if_backing(&image_dir, pre, ctx.cancelled)?;
-        if ctx.cache.lock().unwrap().as_ref().is_some_and(|snap| snap.matches_disk(pre)) {
+        let hit = ctx.cache.lock().unwrap().as_ref().filter(|snap| snap.matches_disk(pre, allow_unsigned)).cloned();
+        if let Some(snapshot) = hit {
             if legacy_lock.is_none() {
                 reclaim_verified_owned_backup(&image_dir);
             }
-            return Ok(LockedBaseImage { layout: pre.clone(), _legacy_lock: legacy_lock });
+            return Ok(LockedBaseImage { snapshot, _legacy_lock: legacy_lock });
         }
     }
     let locked =
         resolve_base_image_locked_with_policy(ctx.paths, ctx.cancelled, on_progress, img_lock, allow_unsigned)?;
-    *ctx.cache.lock().unwrap() = VerifiedImageSnapshot::capture(locked.layout.clone());
+    *ctx.cache.lock().unwrap() = Some(locked.snapshot.clone());
     Ok(locked)
 }
 
@@ -75,19 +76,19 @@ fn resolve_base_image_locked_with_policy(
 ) -> Result<LockedBaseImage, SandboxError> {
     let image_dir = paths.image_dir();
     recover_interrupted_image_publish(&image_dir, img_lock);
-    match inspect_base_image_with_policy(&image_dir, allow_unsigned) {
-        ImageStatus::Ready(layout) if image_layout_usable(&layout, allow_unsigned) => {
+    match inspect_base_image_verified(&image_dir, allow_unsigned) {
+        VerifiedImageStatus::Ready(snapshot) if image_layout_usable(&snapshot.layout, allow_unsigned) => {
             reclaim_verified_owned_backup(&image_dir);
-            return Ok(LockedBaseImage { layout, _legacy_lock: None });
+            return Ok(LockedBaseImage { snapshot: *snapshot, _legacy_lock: None });
         }
-        ImageStatus::Corrupt(why) => return Err(SandboxError::ImageCorrupt(why)),
-        ImageStatus::Ready(_) | ImageStatus::Missing(_) => {}
+        VerifiedImageStatus::Corrupt(why) => return Err(SandboxError::ImageCorrupt(why)),
+        VerifiedImageStatus::Ready(_) | VerifiedImageStatus::Missing(_) => {}
     }
     if let Some(locked) = try_resolve_legacy_base_image(&image_dir, paths, cancelled, allow_unsigned)? {
         return Ok(locked);
     }
-    let layout = download_signed_image_locked(&image_dir, cancelled, on_progress, img_lock)?;
-    Ok(LockedBaseImage { layout, _legacy_lock: None })
+    let snapshot = download_signed_image_locked(&image_dir, cancelled, on_progress, img_lock)?;
+    Ok(LockedBaseImage { snapshot, _legacy_lock: None })
 }
 
 fn try_resolve_legacy_base_image(
@@ -101,9 +102,9 @@ fn try_resolve_legacy_base_image(
         return Ok(None);
     }
     let legacy_lock = lock_legacy_dir(primary_dir, &legacy, cancelled)?;
-    match inspect_base_image_with_policy(&legacy, allow_unsigned) {
-        ImageStatus::Ready(layout) if image_layout_usable(&layout, allow_unsigned) => {
-            Ok(Some(LockedBaseImage { layout, _legacy_lock: legacy_lock }))
+    match inspect_base_image_verified(&legacy, allow_unsigned) {
+        VerifiedImageStatus::Ready(snapshot) if image_layout_usable(&snapshot.layout, allow_unsigned) => {
+            Ok(Some(LockedBaseImage { snapshot: *snapshot, _legacy_lock: legacy_lock }))
         }
         _ => Ok(None),
     }
@@ -320,7 +321,7 @@ pub(crate) fn publish_staging_dir(
     staging: &Path,
     image_dir: &Path,
     _lock: &ImageCacheLock,
-) -> Result<BaseImageLayout, SandboxError> {
+) -> Result<VerifiedImageSnapshot, SandboxError> {
     restore_interrupted_backup(image_dir);
     let backup = image_backup_path(image_dir);
     let had_existing = move_existing_image_to_backup(image_dir, &backup)?;
@@ -330,15 +331,15 @@ pub(crate) fn publish_staging_dir(
     }
     sync_parent_dir(image_dir)?;
     remove_leftover_owner_markers(image_dir);
-    match inspect_base_image(image_dir) {
-        ImageStatus::Ready(layout) => {
+    match inspect_base_image_verified(image_dir, false) {
+        VerifiedImageStatus::Ready(snapshot) => {
             if had_existing && is_owned_backup_dir(&backup, image_dir) {
                 let _ = fs::remove_dir_all(&backup);
                 let _ = sync_parent_dir(image_dir);
             }
-            Ok(layout)
+            Ok(*snapshot)
         }
-        ImageStatus::Missing(msg) | ImageStatus::Corrupt(msg) => {
+        VerifiedImageStatus::Missing(msg) | VerifiedImageStatus::Corrupt(msg) => {
             rollback_image_publish(had_existing, &backup, image_dir);
             Err(SandboxError::ImageCorrupt(msg))
         }

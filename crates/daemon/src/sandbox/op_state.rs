@@ -35,8 +35,10 @@ fn load_missing_metadata_active(
         bail!("sandbox generation changed; refresh and retry");
     }
     if kind == yori_sandbox::OperationKind::Stop {
-        // Keep active_generation = None, next_generation = 1 so orphan
-        // RecoveryRequired stays enforced while durably recording Stop.
+        // Validate any coexisting legacy directory (rejecting symlinked paths)
+        // while keeping active.json absent so missing-metadata and legacy
+        // discovery stay intact for subsequent recovery.
+        let _ = yori_sandbox::instance::detect_legacy_instance_with_lock(mgr.paths())?;
         return Ok(ActiveState::default());
     }
     let synthetic = synthetic_recovery_reset_state(mgr)?;
@@ -93,10 +95,12 @@ pub(super) async fn persist_operation_reservation(
         if daemon.sandbox.is_sealed() {
             bail!("the daemon is restarting; try again in a moment");
         }
-        let mut active = resolve_reservation_active(&m, planned_reset, kind, expected_generation)?;
+        let (mut active, persist_to_disk) = resolve_reservation_active(&m, planned_reset, kind, expected_generation)?;
         active.next_operation_id = active.next_operation_id.max(op_id + 1);
         active.active_operation = Some((op_id, kind));
-        save_reservation_checked(&daemon, &m, &active, op_id, kind)?;
+        if persist_to_disk {
+            save_reservation_checked(&daemon, &m, &active, op_id, kind)?;
+        }
         Ok(active)
     })
     .await
@@ -134,15 +138,18 @@ fn resolve_reservation_active(
     planned_reset: Option<ActiveState>,
     kind: yori_sandbox::OperationKind,
     expected_generation: Option<u64>,
-) -> Result<ActiveState> {
+) -> Result<(ActiveState, bool)> {
     if let Some(state) = planned_reset {
-        return Ok(state);
+        return Ok((state, true));
     }
+    let missing_meta_stop = kind == yori_sandbox::OperationKind::Stop
+        && !m.paths().active_state_file().exists()
+        && matches!(m.inspect_active_state(), Err(yori_sandbox::SandboxError::RecoveryRequired(_)));
     let loaded = load_active_for_operation(m, kind, expected_generation)?;
     if !reset_generation_matches(&loaded, expected_generation) {
         bail!("sandbox generation changed; refresh and retry");
     }
-    Ok(loaded)
+    Ok((loaded, !missing_meta_stop))
 }
 
 fn save_reservation_checked(
@@ -185,3 +192,97 @@ fn rollback_active_file(path: &std::path::Path, prev: Option<&[u8]>) -> Result<(
         e.into()
     })
 }
+
+/// Verify an interrupted `LifecycleIntent::Resetting` agrees with current
+/// persisted generation and identity evidence before automatically replaying
+/// supervisor stop, trust removal, or disk wipe on startup.
+pub(super) fn validate_reset_recovery_target(mgr: &SandboxManager, active: &ActiveState) -> Result<bool> {
+    let Some(yori_sandbox::LifecycleIntent::Resetting {
+        generation,
+        public_key,
+        extra_public_keys,
+        sweep_generations,
+        orphan_only,
+    }) = &active.intent
+    else {
+        bail!("missing sandbox reset intent during recovery");
+    };
+    let active_matches = !*orphan_only && active.active_generation == Some(*generation);
+    let orphan_only_sweep = *orphan_only && active.active_generation.is_none();
+    if !active_matches && !orphan_only_sweep {
+        bail!(reset_generation_conflict_message(*orphan_only, *generation, active.active_generation));
+    }
+    if active_matches {
+        verify_active_reset_identity(mgr, active, *generation, public_key.as_deref())?;
+    }
+    verify_sweep_reset_identities(mgr, public_key.as_deref(), extra_public_keys, sweep_generations)?;
+    Ok(active_matches)
+}
+
+fn reset_generation_conflict_message(orphan_only: bool, intent_gen: u64, active_gen: Option<u64>) -> String {
+    if orphan_only {
+        format!(
+            "conflicting orphan-only sandbox reset intent alongside active generation {active_gen:?}; inspect active.json before resetting"
+        )
+    } else {
+        format!(
+            "stale sandbox reset intent for generation {intent_gen} does not match active generation {active_gen:?}; inspect active.json before resetting"
+        )
+    }
+}
+
+fn verify_active_reset_identity(
+    mgr: &SandboxManager,
+    active: &ActiveState,
+    generation: u64,
+    intent_key: Option<&str>,
+) -> Result<()> {
+    if let Some(enrolled) = active.enrolled_public_key.as_deref()
+        && intent_key != Some(enrolled)
+    {
+        bail!(
+            "sandbox reset intent identity does not match enrolled active state; inspect active.json and run Reset disk again"
+        );
+    }
+    let Some(dir) = active.active_dir(mgr.paths()) else { return Ok(()) };
+    let loaded = match yori_sandbox::identity::load_persisted_identity_at(&dir.join("identity.json")) {
+        yori_sandbox::IdentityLoad::Missing if active.legacy_dir.is_some() => {
+            yori_sandbox::identity::load_persisted_identity_at(&dir.join("state.json"))
+        }
+        other => other,
+    };
+    let yori_sandbox::IdentityLoad::Valid(id) = loaded else { return Ok(()) };
+    if active.legacy_dir.is_none() && id.generation != generation {
+        bail!(
+            "sandbox disk identity generation does not match interrupted reset intent; inspect active.json and run Reset disk again"
+        );
+    }
+    if intent_key != Some(id.public_key.as_str()) {
+        bail!(
+            "sandbox disk identity key does not match interrupted reset intent; inspect active.json and run Reset disk again"
+        );
+    }
+    Ok(())
+}
+
+fn verify_sweep_reset_identities(
+    mgr: &SandboxManager,
+    primary_key: Option<&str>,
+    extra_keys: &[String],
+    sweep_generations: &[u64],
+) -> Result<()> {
+    for &gen_id in sweep_generations {
+        let Some(disk_key) = mgr.generation_public_key(gen_id) else { continue };
+        let known = primary_key == Some(disk_key.as_str()) || extra_keys.iter().any(|k| k == &disk_key);
+        if !known {
+            bail!(
+                "sandbox generation gen-{gen_id} identity does not match interrupted reset intent; inspect active.json and run Reset disk again"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "recovery_identity_tests.rs"]
+mod recovery_identity_tests;

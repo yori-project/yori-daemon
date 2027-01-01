@@ -87,26 +87,12 @@ impl SandboxManager {
 
     fn wipe_orphaned_generations(&self, completed: Option<OperationOutcome>) -> Result<SandboxStatus, SandboxError> {
         let gens = instance::try_find_existing_generations(&self.paths.instance_root())?;
-        let max_gen = gens.last().copied();
-        let primary_key = max_gen.and_then(|g| self.generation_public_key(g));
-        let extra_public_keys = self
-            .orphaned_generation_keys()
-            .into_iter()
-            .filter(|k| primary_key.as_deref() != Some(k.as_str()))
-            .collect();
-        let mut recovery = ActiveState {
-            next_generation: max_gen.unwrap_or(0).saturating_add(1).max(1),
-            active_generation: None,
-            intent: max_gen.map(|g| LifecycleIntent::Resetting {
-                generation: g,
-                public_key: primary_key,
-                extra_public_keys,
-                sweep_generations: gens.clone(),
-                orphan_only: true,
-            }),
-            ..ActiveState::default()
-        };
+        let legacy_dir = crate::migration::detect_legacy_instance_with_lock(&self.paths)?;
+        let mut recovery = self.build_orphan_recovery_state(&gens, legacy_dir.clone());
         recovery.save(&self.paths.active_state_file())?;
+        if let Some(dir) = &legacy_dir {
+            macos_runtime::remove_generation_files(dir, true)?;
+        }
         for gen_id in &gens {
             macos_runtime::remove_generation_files(&self.paths.generation_dir(*gen_id), false)?;
         }
@@ -114,6 +100,49 @@ impl SandboxManager {
         apply_completed_outcome(&mut recovery, completed);
         recovery.save(&self.paths.active_state_file())?;
         Ok(self.status())
+    }
+
+    fn build_orphan_recovery_state(&self, gens: &[u64], legacy_dir: Option<std::path::PathBuf>) -> ActiveState {
+        let max_gen = gens.last().copied();
+        if let Some(dir) = legacy_dir {
+            let legacy_key = crate::migration::discover_legacy_identity_key(&self.paths).map(|k| k.to_string());
+            let extra_public_keys = self
+                .orphaned_generation_keys()
+                .into_iter()
+                .filter(|k| legacy_key.as_deref() != Some(k.as_str()))
+                .collect();
+            return ActiveState {
+                next_generation: max_gen.unwrap_or(0).max(1).saturating_add(1),
+                active_generation: Some(1),
+                legacy_dir: Some(dir),
+                intent: Some(LifecycleIntent::Resetting {
+                    generation: 1,
+                    public_key: legacy_key,
+                    extra_public_keys,
+                    sweep_generations: gens.to_vec(),
+                    orphan_only: false,
+                }),
+                ..ActiveState::default()
+            };
+        }
+        let primary_key = max_gen.and_then(|g| self.generation_public_key(g));
+        let extra_public_keys = self
+            .orphaned_generation_keys()
+            .into_iter()
+            .filter(|k| primary_key.as_deref() != Some(k.as_str()))
+            .collect();
+        ActiveState {
+            next_generation: max_gen.unwrap_or(0).saturating_add(1).max(1),
+            active_generation: None,
+            intent: max_gen.map(|g| LifecycleIntent::Resetting {
+                generation: g,
+                public_key: primary_key,
+                extra_public_keys,
+                sweep_generations: gens.to_vec(),
+                orphan_only: true,
+            }),
+            ..ActiveState::default()
+        }
     }
 }
 
@@ -146,12 +175,10 @@ fn apply_completed_outcome(state: &mut ActiveState, completed: Option<OperationO
 /// Remove all persisted files for `dir` (deleting `gen-<N>` or legacy files).
 pub(crate) fn clear_generation_dir(dir: &std::path::Path, is_legacy: bool) -> Result<(), SandboxError> {
     if !is_legacy {
-        return dir
-            .exists()
-            .then(|| std::fs::remove_dir_all(dir))
-            .transpose()
-            .map(|_| ())
-            .map_err(|e| SandboxError::Io(format!("remove sandbox generation {}: {e}", dir.display())));
+        return remove_native_generation_dir(dir);
+    }
+    if !crate::migration::ensure_unredirected_legacy_dir(dir)? {
+        return Ok(());
     }
     for rel in ["disk.img", "state.json", "identity.json", "vm.sock"] {
         let p = dir.join(rel);
@@ -163,6 +190,22 @@ pub(crate) fn clear_generation_dir(dir: &std::path::Path, is_legacy: bool) -> Re
     }
     clean_legacy_seed_dir(&dir.join("seed"))?;
     remove_path_if_present(&dir.join("staging"))
+}
+
+fn remove_native_generation_dir(dir: &std::path::Path) -> Result<(), SandboxError> {
+    let meta = match std::fs::symlink_metadata(dir) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(SandboxError::Io(format!("inspect sandbox generation {}: {e}", dir.display()))),
+    };
+    if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+        return Err(SandboxError::Config(format!(
+            "refusing to wipe symlinked or non-directory sandbox generation {}",
+            dir.display()
+        )));
+    }
+    std::fs::remove_dir_all(dir)
+        .map_err(|e| SandboxError::Io(format!("remove sandbox generation {}: {e}", dir.display())))
 }
 
 fn clean_legacy_seed_dir(seed_dir: &std::path::Path) -> Result<(), SandboxError> {

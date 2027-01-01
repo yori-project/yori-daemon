@@ -2,7 +2,7 @@
 //! and non-mutating preflight validation of per-generation launch paths.
 
 use crate::config::SandboxPaths;
-use crate::image::{BaseImageLayout, create_private_dir};
+use crate::image::{BaseImageLayout, FileStamp, ImageDigests, create_private_dir, file_stamp, sha256_file};
 use crate::provider::SandboxError;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -11,10 +11,31 @@ use std::path::{Path, PathBuf};
 /// APFS `clonefile` on macOS (falling back to regular copy) and grow sparse
 /// ceiling to `disk_gib`. Rejects symlinked or non-regular disk paths.
 pub fn ensure_instance_disk(base_rootfs: &Path, disk_path: &Path, disk_gib: u64) -> Result<(), SandboxError> {
+    ensure_instance_disk_verified(base_rootfs, disk_path, disk_gib, None)
+}
+
+pub(crate) fn ensure_instance_disk_verified(
+    base_rootfs: &Path,
+    disk_path: &Path,
+    disk_gib: u64,
+    verified_rootfs: Option<(&FileStamp, &str)>,
+) -> Result<(), SandboxError> {
     let target_bytes = disk_gib * 1024 * 1024 * 1024;
     if let Some(current) = inspect_regular_disk_len(disk_path)? {
         return resize_existing_disk(disk_path, current, target_bytes, disk_gib);
     }
+    let tmp = prepare_temp_disk_path(disk_path)?;
+    let stamp_before = file_stamp(base_rootfs);
+    cow_clone_file(base_rootfs, &tmp)?;
+    verify_cloned_rootfs(&tmp, base_rootfs, stamp_before.as_ref(), verified_rootfs)?;
+    grow_cloned_disk_if_needed(&tmp, target_bytes, disk_gib)?;
+    fs::rename(&tmp, disk_path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        SandboxError::Io(format!("publish disk image: {e}"))
+    })
+}
+
+fn prepare_temp_disk_path(disk_path: &Path) -> Result<PathBuf, SandboxError> {
     if let Some(parent) = disk_path.parent() {
         create_private_dir(parent)?;
     }
@@ -23,15 +44,38 @@ pub fn ensure_instance_disk(base_rootfs: &Path, disk_path: &Path, disk_gib: u64)
         return Err(SandboxError::Config(format!("refusing to write symlinked temp disk {}", tmp.display())));
     }
     let _ = fs::remove_file(&tmp);
-    cow_clone_file(base_rootfs, &tmp)?;
-    let current_bytes = fs::metadata(&tmp).map_err(|e| SandboxError::Io(format!("stat cloned disk: {e}")))?.len();
+    Ok(tmp)
+}
+
+fn grow_cloned_disk_if_needed(tmp: &Path, target_bytes: u64, disk_gib: u64) -> Result<(), SandboxError> {
+    let current_bytes = fs::metadata(tmp).map_err(|e| SandboxError::Io(format!("stat cloned disk: {e}")))?.len();
     if target_bytes > current_bytes {
-        grow_sparse_file(&tmp, target_bytes, disk_gib)?;
+        grow_sparse_file(tmp, target_bytes, disk_gib)?;
     }
-    fs::rename(&tmp, disk_path).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        SandboxError::Io(format!("publish disk image: {e}"))
-    })
+    Ok(())
+}
+
+fn verify_cloned_rootfs(
+    tmp: &Path,
+    base_rootfs: &Path,
+    stamp_before: Option<&FileStamp>,
+    verified_rootfs: Option<(&FileStamp, &str)>,
+) -> Result<(), SandboxError> {
+    let Some((want_stamp, want_sha)) = verified_rootfs else { return Ok(()) };
+    if stamp_before == Some(want_stamp) && file_stamp(base_rootfs).as_ref() == Some(want_stamp) {
+        return Ok(());
+    }
+    let actual = sha256_file(tmp).map_err(|e| {
+        let _ = fs::remove_file(tmp);
+        SandboxError::Io(format!("verify cloned rootfs: {e}"))
+    })?;
+    if !actual.eq_ignore_ascii_case(want_sha) {
+        let _ = fs::remove_file(tmp);
+        return Err(SandboxError::ImageCorrupt(format!(
+            "base rootfs changed before disk clone completed (expected {want_sha}, got {actual})"
+        )));
+    }
+    Ok(())
 }
 
 /// Verify an existing VM disk is a regular (non-symlink) file and not larger
@@ -92,12 +136,14 @@ fn ensure_regular_or_missing_boot_file(path: &Path) -> Result<(), SandboxError> 
 pub(crate) fn pin_boot_image_files(
     instance_dir: &Path,
     image: &BaseImageLayout,
+    digests: Option<&ImageDigests>,
 ) -> Result<(PathBuf, PathBuf), SandboxError> {
     let boot_dir = instance_dir.join("boot");
     ensure_unredirected_boot_dir(&boot_dir)?;
     create_private_dir(&boot_dir)?;
-    let kernel = pin_single_boot_file(&image.kernel, &boot_dir, "vmlinux")?;
-    let initrd = pin_single_boot_file(&image.initrd, &boot_dir, "initrd.img")?;
+    let kernel = pin_single_boot_file(&image.kernel, &boot_dir, "vmlinux", digests.map(|d| d.kernel_sha256.as_str()))?;
+    let initrd =
+        pin_single_boot_file(&image.initrd, &boot_dir, "initrd.img", digests.map(|d| d.initrd_sha256.as_str()))?;
     crate::config::sync_dir(&boot_dir)?;
     Ok((kernel, initrd))
 }
@@ -146,13 +192,30 @@ fn ensure_unredirected_boot_dir(boot_dir: &Path) -> Result<(), SandboxError> {
     }
 }
 
-fn pin_single_boot_file(src: &Path, boot_dir: &Path, name: &str) -> Result<PathBuf, SandboxError> {
+fn pin_single_boot_file(
+    src: &Path,
+    boot_dir: &Path,
+    name: &str,
+    expected_sha: Option<&str>,
+) -> Result<PathBuf, SandboxError> {
     let tmp = boot_dir.join(format!(".{name}.tmp.{}", std::process::id()));
     let dst = boot_dir.join(name);
     ensure_regular_or_missing_boot_file(&dst)?;
     ensure_regular_or_missing_boot_file(&tmp)?;
     let _ = fs::remove_file(&tmp);
     cow_clone_file(src, &tmp)?;
+    if let Some(want) = expected_sha {
+        let actual = sha256_file(&tmp).map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            SandboxError::Io(format!("verify pinned {name}: {e}"))
+        })?;
+        if !actual.eq_ignore_ascii_case(want) {
+            let _ = fs::remove_file(&tmp);
+            return Err(SandboxError::ImageCorrupt(format!(
+                "pinned {name} digest mismatch (expected {want}, got {actual})"
+            )));
+        }
+    }
     fs::rename(&tmp, &dst).map_err(|e| {
         let _ = fs::remove_file(&tmp);
         SandboxError::Io(format!("pin {name} at {}: {e}", dst.display()))

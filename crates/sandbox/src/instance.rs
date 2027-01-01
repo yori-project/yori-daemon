@@ -354,7 +354,7 @@ pub fn find_existing_generations(instance_root: &Path) -> Vec<u64> {
 pub fn try_stale_orphan_generations(state: &ActiveState, paths: &SandboxPaths) -> Result<Vec<u64>, SandboxError> {
     Ok(try_find_existing_generations(&paths.instance_root())?
         .into_iter()
-        .filter(|&g| state.active_generation.is_none() || g >= state.next_generation)
+        .filter(|&g| state.active_generation.is_none() || state.legacy_dir.is_some() || g >= state.next_generation)
         .collect())
 }
 
@@ -364,8 +364,8 @@ pub fn stale_orphan_generations(state: &ActiveState, paths: &SandboxPaths) -> Ve
 }
 
 pub use crate::migration::{
-    discover_legacy_identity_key, ensure_migrated_state, inspect_active_state, pending_legacy_config_problem,
-    validate_persisted_legacy_dir,
+    detect_legacy_instance, detect_legacy_instance_with_lock, discover_legacy_identity_key, ensure_migrated_state,
+    inspect_active_state, pending_legacy_config_problem, validate_persisted_legacy_dir,
 };
 
 fn validate_active_counters(state: &ActiveState) -> Result<(), SandboxError> {

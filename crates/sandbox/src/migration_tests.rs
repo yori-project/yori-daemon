@@ -186,12 +186,12 @@ fn prepare_launch_files_checks_host_key_compat_before_growing_disk() {
     fs::write(seed_dir.join("host.pub"), format!("{old_host}\n")).unwrap();
 
     let cfg = crate::SandboxConfig { disk_gib: 16, ..crate::SandboxConfig::default() };
-    let image = crate::image::BaseImageLayout {
+    let image = crate::image::VerifiedImageSnapshot::unverified_for_test(crate::image::BaseImageLayout {
         version: "0.2.0-debian12".into(),
         kernel: root.join("vmlinux"),
         initrd: root.join("initrd"),
         rootfs: root.join("rootfs"),
-    };
+    });
     let host = crate::provider::HostIdentity { public_key: new_host, host_name: "mac".into(), linux_daemon_bin: None };
     let err = crate::macos_runtime::prepare_launch_files(
         crate::macos_runtime::LaunchSpecInput {
@@ -344,7 +344,7 @@ fn paired_legacy_disk_without_seed_host_pub_requires_recovery() {
     fs::write(&i, b"initrd-v1").unwrap();
     fs::write(&r, b"rootfs-v1").unwrap();
     let layout = crate::BaseImageLayout { version: "0.3.0".into(), kernel: k.clone(), initrd: i.clone(), rootfs: r };
-    let (pk, pi) = crate::image::pin_boot_image_files(&inst, &layout).unwrap();
+    let (pk, pi) = crate::image::pin_boot_image_files(&inst, &layout, None).unwrap();
     fs::write(&k, b"kernel-v2").unwrap();
     assert_eq!(fs::read(&pk).unwrap(), b"kernel-v1", "pinned kernel must be immune to later image dir swaps");
     assert_eq!(fs::read(&pi).unwrap(), b"initrd-v1", "pinned initrd must be immune to later image dir swaps");

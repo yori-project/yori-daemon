@@ -6,7 +6,8 @@
 //! directory, and atomically moves the verified files into place.
 
 use crate::image::{
-    BaseImageLayout, IMAGE_MANIFEST_FILE, IMAGE_MANIFEST_SIG_FILE, ImageManifest, MANIFEST_COMMENT_PREFIX, sha256_file,
+    BaseImageLayout, IMAGE_MANIFEST_FILE, IMAGE_MANIFEST_SIG_FILE, ImageManifest, MANIFEST_COMMENT_PREFIX,
+    VerifiedImageSnapshot, sha256_file,
 };
 pub(crate) use crate::image_publish::{ImageCacheLock, acquire_image_cache_lock, recover_interrupted_image_publish};
 use crate::image_publish::{create_unique_staging_dir, ensure_safe_image_target, publish_staging_dir};
@@ -72,7 +73,7 @@ pub(crate) fn download_signed_image_cancellable(
     on_progress: &mut dyn FnMut(SandboxProgress),
 ) -> Result<BaseImageLayout, SandboxError> {
     let lock = acquire_image_cache_lock(image_dir, cancelled)?;
-    download_signed_image_locked(image_dir, cancelled, on_progress, &lock)
+    download_signed_image_locked(image_dir, cancelled, on_progress, &lock).map(|s| s.layout)
 }
 
 pub(crate) fn download_signed_image_locked(
@@ -80,7 +81,7 @@ pub(crate) fn download_signed_image_locked(
     cancelled: &AtomicBool,
     on_progress: &mut dyn FnMut(SandboxProgress),
     lock: &ImageCacheLock,
-) -> Result<BaseImageLayout, SandboxError> {
+) -> Result<VerifiedImageSnapshot, SandboxError> {
     check_cancelled(cancelled)?;
     recover_interrupted_image_publish(image_dir, lock);
     let base = std::env::var(IMAGE_BASE_URL_ENV)
@@ -158,7 +159,7 @@ fn stage_and_publish(
     staging: &Path,
     image_dir: &Path,
     lock: &ImageCacheLock,
-) -> Result<BaseImageLayout, SandboxError> {
+) -> Result<VerifiedImageSnapshot, SandboxError> {
     let m = &verified.manifest;
     let items = [
         ("Linux kernel", &m.kernel, &m.kernel_sha256),

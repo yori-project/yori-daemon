@@ -24,12 +24,12 @@ fn rejects_unsigned_manifest_and_accepts_verified_manifest_files() {
     // Without minisign signature and without dev opt-in, verification fails closed.
     assert!(matches!(inspect_base_image(&dir), ImageStatus::Corrupt(_)));
     // File validator itself catches tampering and traversal.
-    assert!(matches!(validate_manifest_files(&dir, &manifest, true), ImageStatus::Ready(_)));
+    assert!(validate_manifest_files_verified(&dir, &manifest).is_ok());
     fs::write(dir.join("vmlinux"), b"tampered").unwrap();
-    assert!(matches!(validate_manifest_files(&dir, &manifest, true), ImageStatus::Corrupt(_)));
+    assert!(matches!(validate_manifest_files_verified(&dir, &manifest), Err(VerifiedImageStatus::Corrupt(_))));
 
     let bad_path = ImageManifest { kernel: "../evil".into(), ..manifest };
-    assert!(matches!(validate_manifest_files(&dir, &bad_path, false), ImageStatus::Corrupt(_)));
+    assert!(resolve_manifest_paths(&dir, &bad_path).is_err());
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -96,13 +96,13 @@ fn rejects_redirected_legacy_boot_dir_and_symlinked_pin_targets() {
     for p in [&layout.kernel, &layout.initrd, &layout.rootfs] {
         fs::write(p, b"new-image").unwrap();
     }
-    assert!(matches!(pin_boot_image_files(&scratch_leg, &layout), Err(SandboxError::Config(_))));
+    assert!(matches!(pin_boot_image_files(&scratch_leg, &layout, None), Err(SandboxError::Config(_))));
     assert_eq!(fs::read(real_boot.join("vmlinux")).unwrap(), b"real-kernel");
 
     let file_link_inst = root.join("file-link-inst");
     fs::create_dir_all(file_link_inst.join("boot")).unwrap();
     std::os::unix::fs::symlink(real_boot.join("vmlinux"), file_link_inst.join("boot/vmlinux")).unwrap();
-    assert!(matches!(pin_boot_image_files(&file_link_inst, &layout), Err(SandboxError::Config(_))));
+    assert!(matches!(pin_boot_image_files(&file_link_inst, &layout, None), Err(SandboxError::Config(_))));
     assert_eq!(fs::read(real_boot.join("vmlinux")).unwrap(), b"real-kernel");
     let _ = fs::remove_dir_all(&root);
 }
@@ -233,5 +233,81 @@ fn rejects_boot_dir_file_collision_symlinked_stop_sock_and_scoped_zero_missing_m
     let mgr = crate::SandboxManager::for_host(paths);
     assert!(mgr.wipe_stopped_generation(Some(0)).is_err());
     assert!(gen2.join("disk.img").is_file());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn rejects_redirected_legacy_dir_on_normal_home() {
+    let root = std::env::temp_dir().join(format!("yori-sb-leg-redir-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let outside = root.join("outside-data");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("disk.img"), b"unrelated-user-file").unwrap();
+    let normal_home = root.join("user-home");
+    let app_home = normal_home.join("Library/Application Support/Yori");
+    fs::create_dir_all(app_home.join("sandbox")).unwrap();
+    let legacy_dir = app_home.join("sandbox/default");
+    std::os::unix::fs::symlink(&outside, &legacy_dir).unwrap();
+    let paths =
+        crate::SandboxPaths::for_daemon(normal_home.join(".yori"), Some(app_home), None, Some(normal_home), None);
+    let adopted = crate::ActiveState {
+        active_generation: Some(1),
+        next_generation: 2,
+        legacy_dir: Some(legacy_dir.clone()),
+        ..Default::default()
+    };
+    assert!(matches!(crate::instance::validate_persisted_legacy_dir(&adopted, &paths), Err(SandboxError::Config(_))));
+    assert!(matches!(crate::migration::detect_legacy_instance(&paths, |_| false), Err(SandboxError::Config(_))));
+    assert!(matches!(crate::reset::clear_generation_dir(&legacy_dir, true), Err(SandboxError::Config(_))));
+    assert!(outside.join("disk.img").is_file(), "redirected legacy symlink target must never be wiped");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn verifies_pinned_boot_and_rootfs_digests_against_tampering() {
+    let root = std::env::temp_dir().join(format!("yori-sb-pin-digest-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let img_dir = root.join("img");
+    fs::create_dir_all(&img_dir).unwrap();
+    fs::write(img_dir.join("vmlinux"), b"good-kernel").unwrap();
+    fs::write(img_dir.join("initrd.img"), b"good-initrd").unwrap();
+    fs::write(img_dir.join("rootfs.img"), b"good-rootfs").unwrap();
+    let manifest = ImageManifest {
+        version: "0.3.0-debian12".into(),
+        arch: "aarch64".into(),
+        kernel: "vmlinux".into(),
+        kernel_sha256: sha256_file(&img_dir.join("vmlinux")).unwrap(),
+        initrd: "initrd.img".into(),
+        initrd_sha256: sha256_file(&img_dir.join("initrd.img")).unwrap(),
+        rootfs: "rootfs.img".into(),
+        rootfs_sha256: sha256_file(&img_dir.join("rootfs.img")).unwrap(),
+    };
+    fs::write(img_dir.join(IMAGE_MANIFEST_FILE), serde_json::to_vec(&manifest).unwrap()).unwrap();
+    let VerifiedImageStatus::Ready(snap) = inspect_base_image_verified(&img_dir, true) else {
+        panic!("verified image should load");
+    };
+    assert!(snap.matches_disk(&snap.layout, true));
+    fs::write(&snap.layout.kernel, b"evil-kernel").unwrap();
+    assert!(!snap.matches_disk(&snap.layout, true));
+    let inst = root.join("inst");
+    fs::create_dir_all(&inst).unwrap();
+    assert!(matches!(
+        pin_boot_image_files(&inst, &snap.layout, Some(&snap.digests)),
+        Err(SandboxError::ImageCorrupt(_))
+    ));
+    assert!(!inst.join("boot/vmlinux").exists());
+    fs::write(&snap.layout.rootfs, b"evil-rootfs-longer").unwrap();
+    assert!(matches!(
+        crate::image_disk::ensure_instance_disk_verified(
+            &snap.layout.rootfs,
+            &inst.join("disk.img"),
+            1,
+            Some((snap.rootfs_stamp(), &snap.digests.rootfs_sha256)),
+        ),
+        Err(SandboxError::ImageCorrupt(_))
+    ));
+    assert!(!inst.join("disk.img").exists());
     let _ = fs::remove_dir_all(&root);
 }
