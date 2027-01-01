@@ -42,7 +42,7 @@ impl SandboxManager {
         match self.inspect_active_state() {
             Ok(s) => Ok(Some(s)),
             Err(SandboxError::RecoveryRequired(_)) if !self.paths.active_state_file().exists() => {
-                if matches!(expected_generation, Some(g) if g > 0) {
+                if expected_generation.is_some() {
                     return Err(SandboxError::Config(
                         "sandbox metadata disappeared before disk wipe; refresh and retry Reset disk".into(),
                     ));

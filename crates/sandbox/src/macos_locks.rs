@@ -1,6 +1,7 @@
 //! Exclusive `flock`-based instance and per-generation VM locking plus
 //! liveness probing for macOS `yori-vm`.
 
+use crate::config::SandboxPaths;
 use crate::image::create_private_dir;
 use crate::protocol::{ControlRequest, send_request};
 use crate::provider::SandboxError;
@@ -183,4 +184,114 @@ pub(crate) fn is_terminated(pid: Option<u32>, sock: &Path, dir: &Path) -> bool {
         let _ = p;
     }
     send_request(sock, &ControlRequest::Status, Duration::from_millis(500)).is_err()
+}
+
+/// Expected supervisor identity verified before sending `ControlRequest::Stop`.
+#[derive(Clone, Copy)]
+pub(crate) struct StopTarget {
+    pub generation: Option<u64>,
+    pub allow_legacy_v1: bool,
+}
+
+fn verify_control_socket_path(sock: &Path) -> Result<bool, SandboxError> {
+    match fs::symlink_metadata(sock) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(SandboxError::Io(format!("inspect control socket {}: {e}", sock.display()))),
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(SandboxError::Config(format!(
+                    "refusing to use symlinked control socket {}",
+                    sock.display()
+                )));
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::FileTypeExt as _;
+                if !meta.file_type().is_socket() {
+                    return Err(SandboxError::Config(format!(
+                        "refusing to use non-socket control path {}",
+                        sock.display()
+                    )));
+                }
+            }
+            Ok(true)
+        }
+    }
+}
+
+fn reply_matches_stop_target(reply: &crate::protocol::ControlResponse, target: StopTarget) -> bool {
+    if let Some(live_gen) = reply.generation {
+        return target.generation == Some(live_gen);
+    }
+    target.allow_legacy_v1 && reply.protocol_version.unwrap_or(1) < 2
+}
+
+pub(crate) fn stop_supervisor_in(
+    dir: &Path,
+    target: StopTarget,
+    control_timeout: Duration,
+) -> Result<crate::provider::SandboxStatus, SandboxError> {
+    let sock = SandboxPaths::control_socket_in(dir);
+    let sock_present = verify_control_socket_path(&sock)?;
+    match vm_lock_state_in(dir) {
+        VmLockState::Unlocked => {
+            if sock_present {
+                let _ = fs::remove_file(&sock);
+            }
+            return Ok(crate::provider::SandboxStatus::off());
+        }
+        VmLockState::Unknown(why) => return Err(SandboxError::HelperFailed(format!("cannot verify vm.lock: {why}"))),
+        VmLockState::Held if !sock_present => {
+            return Err(SandboxError::HelperFailed("supervisor holds vm.lock without control socket".into()));
+        }
+        VmLockState::Held => {}
+    }
+    let status = send_request(&sock, &ControlRequest::Status, control_timeout)?;
+    if !reply_matches_stop_target(&status, target) {
+        return Err(SandboxError::HelperFailed(
+            "control socket supervisor does not match target sandbox generation; refusing Stop".into(),
+        ));
+    }
+    let reply = send_request(&sock, &ControlRequest::Stop, control_timeout)?;
+    wait_for_supervisor_stop(dir, &sock, reply.pid.filter(|&p| p > 0))
+}
+
+fn wait_for_supervisor_stop(
+    dir: &Path,
+    sock: &Path,
+    pid: Option<u32>,
+) -> Result<crate::provider::SandboxStatus, SandboxError> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    while std::time::Instant::now() < deadline {
+        if is_terminated(pid, sock, dir) {
+            let _ = fs::remove_file(sock);
+            return Ok(crate::provider::SandboxStatus::off());
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    Err(SandboxError::HelperFailed("sandbox VM did not terminate within 15 s; keeping control socket intact".into()))
+}
+
+pub(crate) fn stop_state_supervisors(
+    paths: &SandboxPaths,
+    state: &crate::instance::ActiveState,
+    control_timeout: Duration,
+) -> Result<(), SandboxError> {
+    if let Some(dir) = state.active_dir(paths) {
+        let target = StopTarget { generation: state.active_generation, allow_legacy_v1: state.legacy_dir.is_some() };
+        stop_supervisor_in(&dir, target, control_timeout)?;
+    }
+    for gen_id in crate::reset::stop_extra_generations(state, paths)? {
+        let target = StopTarget { generation: Some(gen_id), allow_legacy_v1: false };
+        stop_supervisor_in(&paths.generation_dir(gen_id), target, control_timeout)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn stop_all_generations_in(paths: &SandboxPaths, control_timeout: Duration) -> Result<(), SandboxError> {
+    for gen_id in crate::instance::try_find_existing_generations(&paths.instance_root())? {
+        let target = StopTarget { generation: Some(gen_id), allow_legacy_v1: false };
+        stop_supervisor_in(&paths.generation_dir(gen_id), target, control_timeout)?;
+    }
+    Ok(())
 }

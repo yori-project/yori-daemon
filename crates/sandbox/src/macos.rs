@@ -13,7 +13,7 @@ pub use crate::macos_runtime::LaunchSpec;
 use crate::macos_runtime::{
     LaunchSpecInput, LaunchTarget, inspect_effective_base_image_quick, parse_clone_reply, preflight_active_state,
     prepare_launch_files, reset_state_in, status_for_lock_state, status_from_reply, stop_all_generations_in,
-    stop_supervisor_in, supervisor_matches_state, validate_prospective_control_socket, verify_running_identity,
+    stop_state_supervisors, supervisor_matches_state, validate_prospective_control_socket, verify_running_identity,
 };
 use crate::protocol::{ControlRequest, ControlResponse, send_request};
 use crate::provider::{
@@ -272,15 +272,7 @@ impl SandboxProvider for MacOsVirtualizationProvider {
     fn stop(&self) -> Result<SandboxStatus, SandboxError> {
         let _lock = acquire_instance_lock_in(&self.paths.instance_root())?;
         match self.inspect_state() {
-            Ok(state) => {
-                if let Some(dir) = state.active_dir(&self.paths) {
-                    stop_supervisor_in(&dir, CONTROL_TIMEOUT)?;
-                }
-                for gen_id in crate::reset::stop_extra_generations(&state, &self.paths)? {
-                    stop_supervisor_in(&self.paths.generation_dir(gen_id), CONTROL_TIMEOUT)?;
-                }
-                Ok(SandboxStatus::off())
-            }
+            Ok(state) => stop_state_supervisors(&self.paths, &state, CONTROL_TIMEOUT).map(|()| SandboxStatus::off()),
             Err(SandboxError::RecoveryRequired(_)) => {
                 stop_all_generations_in(&self.paths, CONTROL_TIMEOUT).map(|()| SandboxStatus::off())
             }
@@ -360,10 +352,7 @@ impl SandboxProvider for MacOsVirtualizationProvider {
 
 impl MacOsVirtualizationProvider {
     fn require_supported(&self) -> Result<(), SandboxError> {
-        match crate::macos_host::host_unsupported_reason() {
-            None => Ok(()),
-            Some(reason) => Err(SandboxError::UnsupportedPlatform(reason)),
-        }
+        crate::macos_host::host_unsupported_reason().map_or(Ok(()), |why| Err(SandboxError::UnsupportedPlatform(why)))
     }
     fn launch_new_supervisor(
         &self,

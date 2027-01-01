@@ -206,3 +206,32 @@ fn rejects_symlinked_disk_recovers_seed_temps_and_protects_legacy_seed_symlink_o
     assert_eq!(fs::read(outside.join("yori-linux-aarch64")).unwrap(), b"keep-host-bin");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[cfg(unix)]
+#[test]
+fn rejects_boot_dir_file_collision_symlinked_stop_sock_and_scoped_zero_missing_meta_wipe() {
+    let root = std::env::temp_dir().join(format!("yori-sb-stop-boot-wipe-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let inst = root.join("inst");
+    fs::create_dir_all(inst.join("boot/vmlinux")).unwrap();
+    assert!(matches!(validate_launch_paths_readonly(&inst, Some(1)), Err(SandboxError::Config(_))));
+
+    let other_sock = root.join("other.sock");
+    fs::write(&other_sock, b"").unwrap();
+    std::os::unix::fs::symlink(&other_sock, inst.join("vm.sock")).unwrap();
+    let target = crate::macos_locks::StopTarget { generation: Some(1), allow_legacy_v1: false };
+    assert!(matches!(
+        crate::macos_locks::stop_supervisor_in(&inst, target, std::time::Duration::from_millis(50)),
+        Err(SandboxError::Config(_))
+    ));
+
+    // Missing active.json with orphan gen-2 must fail scoped Some(0) wipe (preserving gen-2).
+    let paths = crate::SandboxPaths::for_daemon(root.join("yori"), None, None, Some(root.clone()), None);
+    let gen2 = paths.generation_dir(2);
+    fs::create_dir_all(&gen2).unwrap();
+    fs::write(gen2.join("disk.img"), b"keep").unwrap();
+    let mgr = crate::SandboxManager::for_host(paths);
+    assert!(mgr.wipe_stopped_generation(Some(0)).is_err());
+    assert!(gen2.join("disk.img").is_file());
+    let _ = fs::remove_dir_all(&root);
+}

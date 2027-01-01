@@ -64,17 +64,26 @@ pub fn validate_launch_paths_readonly(instance_dir: &Path, disk_gib: Option<u64>
 }
 
 /// Non-mutating check that `instance_dir/boot` (if present) and its kernel/initrd
-/// entries are not symlinks or unexpected file types.
+/// entries are regular files (never symlinks, directories, or unreadable entries).
 pub(crate) fn validate_boot_dir_readonly(instance_dir: &Path) -> Result<(), SandboxError> {
     let boot_dir = instance_dir.join("boot");
     ensure_unredirected_boot_dir(&boot_dir)?;
     for name in ["vmlinux", "initrd.img"] {
-        let dst = boot_dir.join(name);
-        if fs::symlink_metadata(&dst).is_ok_and(|m| m.file_type().is_symlink()) {
-            return Err(SandboxError::Config(format!("refusing to write symlinked boot image path {}", dst.display())));
-        }
+        ensure_regular_or_missing_boot_file(&boot_dir.join(name))?;
     }
     Ok(())
+}
+
+fn ensure_regular_or_missing_boot_file(path: &Path) -> Result<(), SandboxError> {
+    match fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_file() => Ok(()),
+        Ok(_) => Err(SandboxError::Config(format!(
+            "refusing to write non-regular or symlinked boot image path {}",
+            path.display()
+        ))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(SandboxError::Io(format!("inspect {}: {e}", path.display()))),
+    }
 }
 
 /// Pin verified `vmlinux` and `initrd.img` into `instance_dir/boot/` using
@@ -140,14 +149,8 @@ fn ensure_unredirected_boot_dir(boot_dir: &Path) -> Result<(), SandboxError> {
 fn pin_single_boot_file(src: &Path, boot_dir: &Path, name: &str) -> Result<PathBuf, SandboxError> {
     let tmp = boot_dir.join(format!(".{name}.tmp.{}", std::process::id()));
     let dst = boot_dir.join(name);
-    for path in [&dst, &tmp] {
-        if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
-            return Err(SandboxError::Config(format!(
-                "refusing to write symlinked boot image path {}",
-                path.display()
-            )));
-        }
-    }
+    ensure_regular_or_missing_boot_file(&dst)?;
+    ensure_regular_or_missing_boot_file(&tmp)?;
     let _ = fs::remove_file(&tmp);
     cow_clone_file(src, &tmp)?;
     fs::rename(&tmp, &dst).map_err(|e| {

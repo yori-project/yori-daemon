@@ -374,3 +374,50 @@ async fn reset_refuses_mixed_route_legacy_sandbox_entry_until_explicitly_resolve
     assert!(daemon.store(|t| t.machine(&key).is_some()).unwrap(), "mixed-route entry must NOT be auto-deleted");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn legacy_all_generations_reset_includes_same_numbered_native_gen_1() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-leg-gen1-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let legacy = root.join("app/sandbox/default");
+    std::fs::create_dir_all(&legacy).unwrap();
+    let paths = yori_sandbox::SandboxPaths::for_daemon(
+        root.join("yori"),
+        Some(root.join("app")),
+        None,
+        Some(root.clone()),
+        None,
+    );
+    let native_gen1 = paths.generation_dir(1);
+    std::fs::create_dir_all(&native_gen1).unwrap();
+    std::fs::write(native_gen1.join("disk.img"), b"native-1").unwrap();
+    let native_key = DeviceKey::generate().unwrap().public();
+    yori_sandbox::save_persisted_identity_at(
+        &native_gen1.join("identity.json"),
+        &yori_sandbox::PersistedSandboxIdentity {
+            generation: 1,
+            public_key: native_key.to_string(),
+            fingerprint: native_key.fingerprint().hex(),
+        },
+    )
+    .unwrap();
+    let active = yori_sandbox::ActiveState {
+        active_generation: Some(1),
+        next_generation: 2,
+        legacy_dir: Some(legacy),
+        ..Default::default()
+    };
+    active.save(&paths.active_state_file()).unwrap();
+    let mgr =
+        yori_sandbox::SandboxManager::with_provider(paths, Box::new(super::reset_state_tests::StubSupportedProvider));
+
+    let scoped = super::reset_state::plan_reset_intent(&mgr, Some(1)).unwrap();
+    assert_eq!(scoped.preserved_keys, vec![native_key], "scoped legacy reset preserves native gen-1 key");
+    let unscoped = super::reset_state::plan_reset_intent(&mgr, None).unwrap();
+    assert!(unscoped.preserved_keys.is_empty());
+    assert!(matches!(
+        unscoped.state_to_commit.unwrap().intent,
+        Some(yori_sandbox::LifecycleIntent::Resetting { ref sweep_generations, .. }) if sweep_generations == &[1]
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+}

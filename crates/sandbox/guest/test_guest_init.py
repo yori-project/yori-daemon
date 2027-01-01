@@ -732,6 +732,28 @@ class StagedArchiveCloneTests(unittest.TestCase):
             self.assertLess(ls_idx, rt_idx, "ls-tree must run before read-tree")
             self.assertIsNotNone(seen_cmds[rt_idx][1], "read-tree must run with an RLIMIT_FSIZE cap")
 
+    def test_git_branch_restoration_counts_toward_expanded_budget(self):
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "many-branches")
+            os.makedirs(src)
+            subprocess.run(["git", "init", "-q", src], check=True)
+            with open(os.path.join(src, "a.txt"), "w", encoding="utf-8") as f:
+                f.write("hi\n")
+            subprocess.run(["git", "-C", src, "add", "a.txt"], check=True)
+            subprocess.run(["git", "-C", src, "-c", "user.name=T", "-c", "user.email=t@e", "commit", "-qm", "init"], check=True)
+            head = subprocess.run(["git", "-C", src, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+            refs_in = "".join(f"create refs/heads/b-{i:04d} {head}\n" for i in range(400)).encode()
+            subprocess.run(["git", "-C", src, "update-ref", "--stdin"], input=refs_in, check=True)
+            bundle = os.path.join(tmp, "many.bundle")
+            subprocess.run(["git", "-C", src, "bundle", "create", "-q", bundle, "HEAD", "--branches", "--tags"], check=True)
+
+            dest = os.path.join(tmp, "out")
+            res = vsock._clone_git_bundle(bundle, dest, _run_local_cmd, opts=vsock.CloneOptions(max_expanded=65_000))
+            self.assertFalse(res["ok"], f"400 restored branches exceeding 65KB limit must fail, got: {res}")
+            self.assertFalse(os.path.exists(dest))
+
 
 if __name__ == "__main__":
     unittest.main()

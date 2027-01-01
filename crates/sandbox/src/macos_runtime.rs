@@ -292,44 +292,7 @@ fn write_and_sync_file(mut file: fs::File, path: &Path, bytes: &[u8]) -> Result<
     path.parent().map_or(Ok(()), crate::config::sync_dir)
 }
 
-pub(crate) fn stop_supervisor_in(dir: &Path, control_timeout: Duration) -> Result<SandboxStatus, SandboxError> {
-    use crate::macos_locks::{VmLockState, is_terminated, vm_lock_state_in};
-    let sock = SandboxPaths::control_socket_in(dir);
-    if !sock.exists() {
-        return match vm_lock_state_in(dir) {
-            VmLockState::Unlocked => Ok(SandboxStatus::off()),
-            VmLockState::Held => {
-                Err(SandboxError::HelperFailed("supervisor holds vm.lock without control socket".into()))
-            }
-            VmLockState::Unknown(why) => Err(SandboxError::HelperFailed(format!("cannot verify vm.lock: {why}"))),
-        };
-    }
-    let reply = match send_request(&sock, &ControlRequest::Stop, control_timeout) {
-        Ok(r) => r,
-        Err(SandboxError::NotRunning(_)) if vm_lock_state_in(dir) == VmLockState::Unlocked => {
-            let _ = fs::remove_file(&sock);
-            return Ok(SandboxStatus::off());
-        }
-        Err(err) => return Err(err),
-    };
-    let pid = reply.pid.filter(|&p| p > 0);
-    let deadline = std::time::Instant::now() + Duration::from_secs(15);
-    while std::time::Instant::now() < deadline {
-        if is_terminated(pid, &sock, dir) {
-            let _ = fs::remove_file(&sock);
-            return Ok(SandboxStatus::off());
-        }
-        std::thread::sleep(Duration::from_millis(150));
-    }
-    Err(SandboxError::HelperFailed("sandbox VM did not terminate within 15 s; keeping control socket intact".into()))
-}
-
-pub(crate) fn stop_all_generations_in(paths: &SandboxPaths, control_timeout: Duration) -> Result<(), SandboxError> {
-    for gen_id in crate::instance::try_find_existing_generations(&paths.instance_root())? {
-        stop_supervisor_in(&paths.generation_dir(gen_id), control_timeout)?;
-    }
-    Ok(())
-}
+pub(crate) use crate::macos_locks::{StopTarget, stop_all_generations_in, stop_state_supervisors, stop_supervisor_in};
 
 pub(crate) fn reset_state_in(
     paths: &SandboxPaths,
@@ -351,7 +314,8 @@ pub(crate) fn reset_state_in(
         state.save(&paths.active_state_file())?;
     }
     if let Some(dir) = state.active_dir(paths) {
-        stop_supervisor_in(&dir, control_timeout)?;
+        let target = StopTarget { generation: state.active_generation, allow_legacy_v1: state.legacy_dir.is_some() };
+        stop_supervisor_in(&dir, target, control_timeout)?;
         remove_generation_files(&dir, state.legacy_dir.is_some())?;
     }
     clear_reset_state(&mut state);

@@ -73,11 +73,12 @@ pub(super) fn plan_reset_intent(mgr: &SandboxManager, expected_generation: Optio
     }
     let generation = active.active_generation;
     let is_legacy = active.legacy_dir.is_some();
+    let active_native_gen = (!is_legacy).then_some(generation).flatten();
     let primary_str = resolve_primary_reset_key(&active, mgr.paths());
     let (extra_public_keys, sweep_generations) =
         resolve_reset_sweep(mgr, &active, expected_generation, is_orphan_sweep, primary_str.as_deref())?;
     let (preserved_keys, preserved_has_unidentified) =
-        preserved_generations_scope(mgr, generation, &sweep_generations)?;
+        preserved_generations_scope(mgr, active_native_gen, &sweep_generations)?;
     let unidentified = (generation.is_some() && primary_str.is_none())
         || sweep_generations.iter().any(|&g| mgr.generation_public_key(g).is_none());
     let state_to_commit = generation.or_else(|| sweep_generations.last().copied()).map(|gen_id| {
@@ -175,7 +176,8 @@ fn resolve_reset_sweep(
 ) -> Result<(Vec<String>, Vec<u64>)> {
     if expected_generation.is_none() {
         let all = yori_sandbox::instance::try_find_existing_generations(&mgr.paths().instance_root())?;
-        let orphans: Vec<u64> = all.into_iter().filter(|&g| active.active_generation != Some(g)).collect();
+        let active_native = active.legacy_dir.is_none().then_some(active.active_generation).flatten();
+        let orphans: Vec<u64> = all.into_iter().filter(|&g| active_native != Some(g)).collect();
         return Ok((
             collect_extra_reset_keys(mgr, active, &orphans, primary),
             merge_sweep_generations(active, &orphans),
