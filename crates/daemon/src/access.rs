@@ -258,7 +258,7 @@ impl Daemon {
     /// solo. While the trust store can't be read, which sessions are
     /// shared isn't known, and nothing is told.
     pub(crate) fn reshare(&self) {
-        let Some(mut shared) = self.identity.read(Trust::sessions_with_members) else { return };
+        let Some(mut shared) = self.identity.effective_sessions_with_members() else { return };
         for grant in self.trust.keyed.lock().unwrap().values() {
             shared.extend(grant.roles().unwrap_or_default().into_keys());
         }

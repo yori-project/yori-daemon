@@ -162,6 +162,7 @@ impl Daemon {
         }
         let _one = self.trust.changing.lock().await;
         self.identity.block_sandbox_keys(all_keys.iter().copied());
+        self.reshare();
         all_keys.iter().for_each(|k| self.warn_if_legacy_sandbox_has_host_grant(k));
         let (Some(key), true) = (active_key, is_legacy) else { return };
         self.sandbox.state.lock().unwrap().legacy_sandbox_key = Some(key);

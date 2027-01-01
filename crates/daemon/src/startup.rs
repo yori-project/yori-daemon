@@ -45,6 +45,9 @@ impl Daemon {
             // Made here, once: the state files written in the background as
             // things change never make it (or the home) again.
             daemon.start_host_services(&home).await?;
+            // Recompute shared sessions after sandbox classification has blocked
+            // any legacy/orphaned sandbox keys, before restoring session structure.
+            daemon.reshare();
             // What a write left behind when its daemon stopped mid-way.
             state::clean_temps(&home.join("state"));
             state::clean_temps(&state::screens_dir(&home));

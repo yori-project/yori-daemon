@@ -136,6 +136,7 @@ impl Daemon {
         let live_host_key = self.verify_unchanged_host_key(req.host_key)?;
         self.check_key_collision(&candidate, req.expected_existing, req.allow_legacy_adoption)?;
         self.identity.block_sandbox_key(Some(candidate));
+        self.reshare();
         self.sandbox.state.lock().unwrap().legacy_sandbox_key = Some(candidate);
         self.sandbox
             .commit_disk_if_unsealed(|| active.save_identity(mgr.paths(), &persisted).map_err(anyhow::Error::from))?;

@@ -125,4 +125,19 @@ impl super::Identity {
         })
         .flatten()
     }
+
+    /// Sessions shared with at least one non-owner member who is not blocked
+    /// as a managed sandbox key (persisted or in memory).
+    pub fn effective_sessions_with_members(&self) -> Option<BTreeSet<u64>> {
+        let blocked = self.blocked_sandbox_keys.lock().unwrap().clone();
+        self.read(|t| {
+            let is_owner = |k: &PublicKey| t.device(k).is_some_and(|d| d.lets_in());
+            let is_sandbox = |k: &PublicKey| blocked.contains(k) || t.machine(k).is_some_and(|m| m.is_sandbox);
+            t.members
+                .iter()
+                .filter(|m| !is_owner(&m.key) && !is_sandbox(&m.key))
+                .flat_map(|m| m.sessions.iter().map(|g| g.session))
+                .collect()
+        })
+    }
 }

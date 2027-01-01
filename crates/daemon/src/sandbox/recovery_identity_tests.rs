@@ -1982,3 +1982,73 @@ async fn restart_rejects_unwritable_symlink_config_omitting_network_before_stopp
     assert!(!stopped.load(Ordering::SeqCst), "restart must fail before stopping the running VM");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn blocked_sandbox_members_are_excluded_from_session_sharing_at_startup() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-reshare-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let paths = yori_sandbox::SandboxPaths::for_daemon(root.clone(), None, None, Some(root.clone()), None);
+    let gen1 = paths.generation_dir(1);
+    std::fs::create_dir_all(&gen1).unwrap();
+
+    let sb_orphan = yori_net::DeviceKey::generate().unwrap().public();
+    let sb_persisted = yori_net::DeviceKey::generate().unwrap().public();
+    let real_peer = yori_net::DeviceKey::generate().unwrap().public();
+
+    // Persist an orphaned/legacy sandbox key on disk (not marked is_sandbox in trust.json).
+    let id = yori_sandbox::identity::PersistedSandboxIdentity {
+        generation: 1,
+        fingerprint: sb_orphan.fingerprint().hex(),
+        public_key: sb_orphan.to_string(),
+    };
+    yori_sandbox::identity::save_persisted_identity_at(&gen1.join("identity.json"), &id).unwrap();
+
+    // Seed trust.json:
+    // - session 10: only member is the in-memory-blocked orphaned sandbox key
+    // - session 20: only member is a persisted is_sandbox key
+    // - session 30: orphaned sandbox key + a real non-owner peer
+    let mut trust = yori_net::Trust::default();
+    trust.give(sb_orphan, "orphan-sb", 10, yori_net::trust::TrustRole::Editor, None, 1).unwrap();
+    trust.give(sb_orphan, "orphan-sb", 30, yori_net::trust::TrustRole::Editor, None, 1).unwrap();
+    trust
+        .add_machine(sb_persisted, "persisted-sb", &["127.0.0.1:4710".into()], yori_net::trust::Gives::Owner, 1)
+        .unwrap();
+    trust.give(sb_persisted, "persisted-sb-mem", 20, yori_net::trust::TrustRole::Viewer, None, 1).unwrap();
+    trust.set_machine_sandbox(&sb_persisted, true).unwrap();
+    trust.give(real_peer, "real-peer", 30, yori_net::trust::TrustRole::Editor, None, 1).unwrap();
+    yori_net::trust::save(&root, &trust).unwrap();
+
+    // Seed state/structure.state with tabs for all three sessions so `load_structure`
+    // records how many sessions were treated as solo vs shared during startup.
+    let one_tab = |tid: u64| crate::structure::body::SessionTabs {
+        shown: vec![yori_proto::Tab {
+            id: tid,
+            parts: vec![yori_proto::Part::Pane { id: tid + 100, terminal: tid + 200 }],
+        }],
+        kept: Default::default(),
+    };
+    let structure = crate::structure::body::StructureFile {
+        sessions: vec![(10, one_tab(1)), (20, one_tab(2)), (30, one_tab(3))],
+        pins: Default::default(),
+        dropped: Default::default(),
+    };
+    std::fs::create_dir_all(root.join("state")).unwrap();
+    crate::structure::save(&root, &structure, None).unwrap();
+
+    let logs = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let logs_sink = logs.clone();
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    cfg.log = crate::Log::to(move |line| logs_sink.lock().unwrap().push(line.to_string()));
+    let daemon = Daemon::start(cfg).await.unwrap();
+
+    let logged = logs.lock().unwrap().join("\n");
+    assert!(
+        logged.contains("dropped the tabs of 2 solo sessions"),
+        "expected exactly sessions 10 and 20 (blocked sandbox-only members) to be dropped as solo before load_structure, logs:\n{logged}"
+    );
+    assert!(daemon.identity.is_blocked_sandbox_key(&sb_orphan));
+    assert!(daemon.identity.is_blocked_sandbox_key(&sb_persisted));
+    assert_eq!(daemon.identity.effective_sessions_with_members(), Some(std::collections::BTreeSet::new()));
+    let _ = std::fs::remove_dir_all(&root);
+}
