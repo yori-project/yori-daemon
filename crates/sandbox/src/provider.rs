@@ -170,6 +170,9 @@ pub enum SandboxPhase {
 pub struct SandboxStatus {
     pub phase: SandboxPhase,
     pub endpoint: Option<SandboxEndpoint>,
+    /// Live supervisor-reported policy and telemetry preserved across non-ready phases.
+    #[serde(default)]
+    pub live_policy: Option<crate::protocol::SandboxLivePolicy>,
     pub detail: Option<String>,
     /// True when `sandbox.toml` changed a boot-time option (mounts, network,
     /// CPU/RAM) that will apply on next restart.
@@ -182,43 +185,40 @@ pub struct SandboxStatus {
 
 impl SandboxStatus {
     pub fn off() -> Self {
-        Self { phase: SandboxPhase::Off, endpoint: None, detail: None, restart_needed: false, spawned_new: false }
+        Self { detail: None, ..Self::with_phase(SandboxPhase::Off, "") }
     }
-
     pub fn starting(detail: impl Into<String>) -> Self {
-        Self {
-            phase: SandboxPhase::Starting,
-            endpoint: None,
-            detail: Some(detail.into()),
-            restart_needed: false,
-            spawned_new: false,
-        }
+        Self::with_phase(SandboxPhase::Starting, detail)
     }
-
     pub fn running(endpoint: SandboxEndpoint, restart_needed: bool) -> Self {
+        let live_policy = Some(crate::protocol::SandboxLivePolicy::from_endpoint(&endpoint));
         Self {
             phase: SandboxPhase::Running,
             endpoint: Some(endpoint),
+            live_policy,
             detail: None,
             restart_needed,
             spawned_new: false,
         }
     }
-
     pub fn image_missing(detail: impl Into<String>) -> Self {
         Self::with_phase(SandboxPhase::ImageMissing, detail)
     }
-
     pub fn unsupported(detail: impl Into<String>) -> Self {
         Self::with_phase(SandboxPhase::Unsupported, detail)
     }
-
     pub fn error(detail: impl Into<String>) -> Self {
         Self::with_phase(SandboxPhase::Error, detail)
     }
-
     pub fn with_phase(phase: SandboxPhase, detail: impl Into<String>) -> Self {
-        Self { phase, endpoint: None, detail: Some(detail.into()), restart_needed: false, spawned_new: false }
+        Self {
+            phase,
+            endpoint: None,
+            live_policy: None,
+            detail: Some(detail.into()),
+            restart_needed: false,
+            spawned_new: false,
+        }
     }
 }
 

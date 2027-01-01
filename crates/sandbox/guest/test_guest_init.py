@@ -1097,6 +1097,20 @@ class StagedArchiveCloneTests(unittest.TestCase):
             self.assertLessEqual(max_seen, 30_000, f"git clone wrote {max_seen} bytes (> 30000 budget)")
             self.assertFalse(os.path.exists(dest))
 
+    def test_tar_validation_allows_in_tree_double_dot_prefix_symlink_targets(self):
+        import tarfile
+        import yori_sandbox_clone as clone_mod
+
+        ok_link = tarfile.TarInfo("link-local")
+        ok_link.type = tarfile.SYMTYPE
+        ok_link.linkname = "..local"
+        self.assertIsNone(clone_mod._validate_tar_member(ok_link))
+
+        esc_link = tarfile.TarInfo("link-esc")
+        esc_link.type = tarfile.SYMTYPE
+        esc_link.linkname = "../outside"
+        self.assertIsNotNone(clone_mod._validate_tar_member(esc_link))
+
 
 if __name__ == "__main__":
     unittest.main()

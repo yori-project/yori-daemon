@@ -306,6 +306,7 @@ fn loaded_running_state(
             phase: yori_sandbox::SandboxPhase::Running,
             detail: None,
             endpoint: Some(ep),
+            live_policy: None,
             restart_needed: false,
             spawned_new: false,
         },

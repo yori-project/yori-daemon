@@ -22,13 +22,17 @@ def _is_valid_project_name(name: str) -> bool:
     return bool(name) and name not in (".", "..") and "/" not in name and "\\" not in name and not name.startswith(".") and all(ord(c) >= 0x20 for c in name)
 
 
+def _escapes_root(path: str) -> bool:
+    return path == ".." or path.startswith("../")
+
+
 def _validate_tar_member(member: tarfile.TarInfo) -> str | None:
     norm = os.path.normpath(member.name)
-    if os.path.isabs(member.name) or norm == ".." or norm.startswith("../"):
+    if os.path.isabs(member.name) or _escapes_root(norm):
         return f"unsafe path in archive: {member.name}"
     if member.issym() or member.islnk():
         link = member.linkname
-        if os.path.isabs(link) or os.path.normpath(os.path.join(os.path.dirname(norm), link)).startswith(".."):
+        if os.path.isabs(link) or _escapes_root(os.path.normpath(os.path.join(os.path.dirname(norm), link))):
             return f"unsafe link in archive: {member.name}"
     if member.isdev() or member.isfifo():
         return f"unsupported special file in archive: {member.name}"

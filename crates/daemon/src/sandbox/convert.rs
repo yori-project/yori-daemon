@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use yori_proto::sandbox as proto;
 use yori_sandbox::{
     ActiveState, InstanceFormat, MountSpec, NetworkMode, OperationKind, OperationOutcome, ProgressStage, RecipeKind,
-    ResourceMode, SandboxConfig, SandboxPhase, SandboxProgress, SandboxStatus, detect_host_resources,
-    resolve_resources,
+    ResourceMode, SandboxConfig, SandboxLivePolicy, SandboxPhase, SandboxProgress, SandboxStatus,
+    detect_host_resources, resolve_resources,
 };
 
 fn proto_mounts(mounts: &[MountSpec]) -> Vec<proto::Mount> {
@@ -186,36 +186,13 @@ pub(super) fn proto_outcome(outcome: &OperationOutcome) -> proto::OperationOutco
     }
 }
 
-/// Supervisor-reported live policy and resource telemetry preserved even when
-/// an unauthenticated or recovery-blocked endpoint's connection identity is hidden.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub(super) struct LiveVmPolicy {
-    pub network: Option<NetworkMode>,
-    pub effective_cpus: Option<u32>,
-    pub effective_memory_mib: Option<u64>,
-    pub target_memory_mib: Option<u64>,
-    pub effective_mounts: Option<Vec<MountSpec>>,
-}
-
-impl LiveVmPolicy {
-    pub(super) fn from_endpoint(ep: &yori_sandbox::SandboxEndpoint) -> Self {
-        Self {
-            network: ep.network,
-            effective_cpus: ep.effective_cpus,
-            effective_memory_mib: ep.effective_memory_mib,
-            target_memory_mib: ep.target_memory_mib,
-            effective_mounts: ep.effective_mounts.clone(),
-        }
-    }
-}
-
 pub(super) struct SnapshotInput<'a> {
     pub recipe: RecipeKind,
     pub supported: bool,
     pub active: &'a ActiveState,
     pub config: &'a SandboxConfig,
     pub live: &'a SandboxStatus,
-    pub live_policy: Option<&'a LiveVmPolicy>,
+    pub live_policy: Option<&'a SandboxLivePolicy>,
     pub verified: Option<&'a (String, String)>,
     pub authenticated: bool,
     pub busy: bool,
@@ -235,8 +212,11 @@ pub(super) fn proto_state(input: SnapshotInput<'_>) -> proto::State {
         .then(|| input.live.endpoint.as_ref().map(|ep| ep.udp_addr.clone()))
         .flatten()
         .unwrap_or_default();
-    let ep_policy = input.live.endpoint.as_ref().map(LiveVmPolicy::from_endpoint);
-    let policy = ep_policy.as_ref().or_else(|| (!is_stopped).then_some(input.live_policy).flatten());
+    let ep_policy = input.live.endpoint.as_ref().map(SandboxLivePolicy::from_endpoint);
+    let policy = ep_policy
+        .as_ref()
+        .or(input.live.live_policy.as_ref())
+        .or_else(|| (!is_stopped).then_some(input.live_policy).flatten());
     // Report measured live resources and policy from the supervisor whenever
     // the VM is live (even across auth/recovery failures where endpoint identity
     // is hidden), and planned next-boot resources only when known stopped.

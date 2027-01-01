@@ -182,8 +182,12 @@ impl Daemon {
             allow_legacy_adoption: latest.legacy_dir.is_some(),
         };
         if let Err(err) = self.authenticate_and_enroll(mgr, enroll).await {
-            if err.to_string().contains("guest key changed from persisted identity") {
-                self.record_auth_failure(SandboxPhase::IdentityMismatch, format!("{err:#}"));
+            let msg = format!("{err:#}");
+            let ep_key = super::observer::endpoint_auth_key(generation, &endpoint);
+            if super::conflict::is_permanent_identity_conflict(&msg) {
+                self.record_auth_failure_for(SandboxPhase::IdentityMismatch, msg, Some(ep_key));
+            } else {
+                self.invalidate_sandbox_auth();
             }
             return Err(err);
         }
@@ -344,7 +348,7 @@ impl Daemon {
                 (s.authenticated, s.verified, s.auth_failure) =
                     (None, None, Some((SandboxPhase::RecoveryRequired, err.clone())));
                 if let Some(ep) = s.live.endpoint.as_ref() {
-                    s.live_policy = Some(super::convert::LiveVmPolicy::from_endpoint(ep));
+                    s.live_policy = Some(yori_sandbox::SandboxLivePolicy::from_endpoint(ep));
                 }
                 (s.live.phase, s.live.detail, s.live.endpoint) = (SandboxPhase::RecoveryRequired, Some(err), None);
             } else {
@@ -370,18 +374,6 @@ impl Daemon {
             (s.live.phase, s.live.endpoint) = (phase, None);
         }
         s.progress = Some(progress);
-        drop(s);
-        self.sandbox.tell();
-    }
-
-    pub(super) fn record_auth_failure(&self, phase: SandboxPhase, detail: String) {
-        let mut s = self.sandbox.state.lock().unwrap();
-        (s.authenticated, s.verified, s.auth_failure) = (None, None, Some((phase.clone(), detail.clone())));
-        if let Some(ep) = s.live.endpoint.as_ref() {
-            s.live_policy = Some(super::convert::LiveVmPolicy::from_endpoint(ep));
-        }
-        (s.live.phase, s.live.detail, s.live.endpoint) = (phase, Some(detail), None);
-        s.lifecycle_rev += 1;
         drop(s);
         self.sandbox.tell();
     }

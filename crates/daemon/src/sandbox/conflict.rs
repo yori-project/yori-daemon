@@ -58,11 +58,38 @@ impl Daemon {
             s.live.phase = SandboxPhase::Authenticating;
         }
     }
+
+    pub(super) fn record_auth_failure(&self, phase: SandboxPhase, detail: String) {
+        self.record_auth_failure_for(phase, detail, None);
+    }
+
+    pub(super) fn record_auth_failure_for(&self, phase: SandboxPhase, detail: String, ep_key: Option<String>) {
+        let mut s = self.sandbox.state.lock().unwrap();
+        (s.authenticated, s.last_live_verified, s.verified) = (None, None, None);
+        s.auth_failure = Some((phase.clone(), detail.clone()));
+        if let Some(k) = ep_key {
+            s.auth_failed_endpoint = Some(k);
+        }
+        if let Some(ep) = s.live.endpoint.as_ref() {
+            s.live_policy = Some(yori_sandbox::SandboxLivePolicy::from_endpoint(ep));
+        }
+        (s.live.phase, s.live.detail, s.live.endpoint) = (phase, Some(detail), None);
+        s.lifecycle_rev += 1;
+        drop(s);
+        self.sandbox.tell();
+    }
+
+    pub(super) fn invalidate_sandbox_auth(&self) {
+        let mut s = self.sandbox.state.lock().unwrap();
+        (s.authenticated, s.last_live_verified) = (None, None);
+        s.lifecycle_rev += 1;
+    }
 }
 
 pub(super) fn is_permanent_identity_conflict(msg: &str) -> bool {
     [
         "guest key changed",
+        "invalid Ed25519 key",
         "failed key proof-of-possession",
         "refused this host key",
         "instead of Owner",

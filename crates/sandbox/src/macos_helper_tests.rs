@@ -334,6 +334,46 @@ fn verify_helper_protocol_does_not_block_when_grandchild_inherits_stdout() {
     let _ = fs::remove_dir_all(&root);
 }
 
+#[test]
+fn status_from_reply_preserves_live_policy_and_restart_needed_when_starting() {
+    let root = std::env::temp_dir().join(format!("yori-sb-starting-policy-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let paths = crate::SandboxPaths::for_daemon(root.join("yori"), None, None, Some(root.clone()), None);
+    fs::create_dir_all(&root).unwrap();
+    let mount = crate::MountSpec::new(root.join("proj"), "proj".into());
+    let reply = crate::protocol::ControlResponse {
+        ok: true,
+        protocol_version: Some(2),
+        guest_protocol: Some(2),
+        generation: Some(1),
+        phase: "starting".into(),
+        error: None,
+        pubkey: None,
+        fingerprint: None,
+        udp_port: None,
+        network: Some(crate::NetworkMode::Full),
+        pid: Some(4242),
+        config_hash: Some("stale-boot-hash".into()),
+        guest_path: None,
+        method: None,
+        effective_cpus: Some(6),
+        effective_memory_mib: Some(8192),
+        target_memory_mib: Some(3072),
+        effective_mounts: Some(vec![mount.clone()]),
+    };
+    let st = crate::macos_runtime::status_from_reply(&paths, &crate::ActiveState::default(), &reply);
+    assert_eq!(st.phase, crate::SandboxPhase::Starting);
+    assert!(st.endpoint.is_none());
+    assert!(st.restart_needed, "restart_needed must be preserved when guest channel drops to starting");
+    let lp = st.live_policy.expect("live_policy must be preserved when guest channel drops to starting");
+    assert_eq!(lp.network, Some(crate::NetworkMode::Full));
+    assert_eq!(lp.effective_cpus, Some(6));
+    assert_eq!(lp.effective_memory_mib, Some(8192));
+    assert_eq!(lp.target_memory_mib, Some(3072));
+    assert_eq!(lp.effective_mounts, Some(vec![mount]));
+    let _ = fs::remove_dir_all(&root);
+}
+
 #[cfg(unix)]
 #[test]
 fn spawn_detached_helper_hands_off_vm_lock_without_unlocked_gap() {

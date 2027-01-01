@@ -10,8 +10,8 @@ use std::time::Duration;
 use yori_proto::ServerMsg;
 use yori_proto::sandbox::Reply;
 use yori_sandbox::{
-    ActiveState, IdentityLoad, LifecycleIntent, SandboxConfig, SandboxEndpoint, SandboxManager, SandboxPhase,
-    SandboxStatus,
+    ActiveState, IdentityLoad, LifecycleIntent, SandboxConfig, SandboxEndpoint, SandboxLivePolicy, SandboxManager,
+    SandboxPhase, SandboxStatus,
 };
 
 const SUPERVISOR_WATCH_INTERVAL: Duration = Duration::from_secs(3);
@@ -175,7 +175,8 @@ impl Daemon {
             };
             let (config, problems) = m.load_config_fast();
             let mut live = m.status();
-            let live_policy = live.endpoint.as_ref().map(super::convert::LiveVmPolicy::from_endpoint);
+            let live_policy =
+                live.live_policy.clone().or_else(|| live.endpoint.as_ref().map(SandboxLivePolicy::from_endpoint));
             if let Some(why) = recovery_err {
                 (live.phase, live.detail, live.endpoint) = (SandboxPhase::RecoveryRequired, Some(why), None);
             }
@@ -241,19 +242,19 @@ impl Daemon {
         }
         let adopt = reconcile_live_phase(&mut s, &mut loaded.live, active_gen);
         let persisted = match loaded.identity {
-            IdentityLoad::Valid(id) => Some(id),
+            IdentityLoad::Valid(id) => Some((id.public_key, id.fingerprint)),
             IdentityLoad::Missing | IdentityLoad::Corrupt(_) => None,
         };
-        s.verified = if loaded.live.phase == SandboxPhase::Running {
-            s.authenticated.as_ref().map(|a| (a.public_key.to_string(), a.public_key.fingerprint().hex()))
-        } else if loaded.live.phase == SandboxPhase::IdentityMismatch {
-            None
-        } else {
-            persisted.map(|id| (id.public_key, id.fingerprint))
+        let auth_key = s.authenticated.as_ref().map(|a| (a.public_key.to_string(), a.public_key.fingerprint().hex()));
+        s.verified = match loaded.live.phase {
+            SandboxPhase::Running => auth_key,
+            SandboxPhase::IdentityMismatch => None,
+            _ => persisted,
         };
         s.live_policy = loaded
             .live_policy
-            .or_else(|| loaded.live.endpoint.as_ref().map(super::convert::LiveVmPolicy::from_endpoint));
+            .or_else(|| loaded.live.live_policy.clone())
+            .or_else(|| loaded.live.endpoint.as_ref().map(SandboxLivePolicy::from_endpoint));
         s.live = loaded.live;
         adopt
     }
@@ -287,7 +288,7 @@ pub(super) struct LoadedSandboxState {
     pub(super) config: SandboxConfig,
     pub(super) problems: Vec<String>,
     pub(super) live: SandboxStatus,
-    pub(super) live_policy: Option<super::convert::LiveVmPolicy>,
+    pub(super) live_policy: Option<SandboxLivePolicy>,
     pub(super) identity: IdentityLoad,
 }
 fn merge_refreshed_active(s: &mut SandboxRuntime, mut active: ActiveState) {

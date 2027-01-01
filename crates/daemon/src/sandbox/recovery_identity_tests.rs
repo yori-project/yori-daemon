@@ -1338,13 +1338,12 @@ async fn failed_auth_preserves_live_policy_while_hiding_unverified_identity() {
         effective_cpus: Some(6),
         effective_memory_mib: Some(8192),
         target_memory_mib: Some(4096),
-        effective_mounts: Some(vec![live_mount.clone()]),
+        effective_mounts: Some(vec![live_mount]),
     };
     let ep_key = super::super::observer::endpoint_auth_key(1, &ep);
     let (cfg_rev, life_rev) = {
         let mut s = daemon.sandbox.state.lock().unwrap();
-        s.supported = true;
-        s.auth_failed_endpoint = Some(ep_key);
+        (s.supported, s.auth_failed_endpoint) = (true, Some(ep_key));
         s.auth_failure = Some((yori_sandbox::SandboxPhase::IdentityMismatch, "host key refused".into()));
         (s.config_rev, s.lifecycle_rev)
     };
@@ -1355,26 +1354,18 @@ async fn failed_auth_preserves_live_policy_while_hiding_unverified_identity() {
         active: yori_sandbox::ActiveState { active_generation: Some(1), ..Default::default() },
         config: yori_sandbox::SandboxConfig::default(),
         problems: Vec::new(),
-        live: yori_sandbox::SandboxStatus {
-            phase: yori_sandbox::SandboxPhase::Running,
-            detail: None,
-            endpoint: Some(ep.clone()),
-            restart_needed: false,
-            spawned_new: false,
-        },
-        live_policy: Some(super::super::convert::LiveVmPolicy::from_endpoint(&ep)),
+        live: yori_sandbox::SandboxStatus::running(ep.clone(), false),
+        live_policy: Some(yori_sandbox::SandboxLivePolicy::from_endpoint(&ep)),
         identity: yori_sandbox::IdentityLoad::Missing,
     };
     assert!(daemon.apply_refreshed_state(loaded, None, None).is_none());
     let snap = daemon.sandbox_snapshot();
     assert_eq!(snap.phase, yori_proto::sandbox::Phase::IdentityMismatch);
-    assert!(snap.udp_addr.is_empty(), "unverified udp_addr must stay hidden");
-    assert!(snap.verified_public_key.is_empty());
-    assert!(snap.verified_fingerprint.is_empty());
-    assert_eq!(snap.effective_network, Some(yori_proto::sandbox::NetworkMode::Full));
-    assert_eq!(snap.effective_cpus, 6);
-    assert_eq!(snap.effective_memory_mib, 8192);
-    assert_eq!(snap.target_memory_mib, Some(4096));
+    assert!(snap.udp_addr.is_empty() && snap.verified_public_key.is_empty() && snap.verified_fingerprint.is_empty());
+    assert_eq!(
+        (snap.effective_network, snap.effective_cpus, snap.effective_memory_mib, snap.target_memory_mib),
+        (Some(yori_proto::sandbox::NetworkMode::Full), 6, 8192, Some(4096))
+    );
     let mounts = snap.effective_mounts.expect("live RW mounts must remain visible on auth failure");
     assert_eq!(mounts.len(), 1);
     assert_eq!(mounts[0].guest_name, "host-proj");
@@ -1403,31 +1394,22 @@ async fn authenticating_hides_udp_record_auth_failure_clears_verified_and_stop_c
     };
     {
         let mut s = daemon.sandbox.state.lock().unwrap();
-        s.supported = true;
-        s.verified = Some((sb_key.to_string(), sb_key.fingerprint().hex()));
+        (s.supported, s.verified) = (true, Some((sb_key.to_string(), sb_key.fingerprint().hex())));
         s.live = yori_sandbox::SandboxStatus {
             phase: yori_sandbox::SandboxPhase::Authenticating,
-            detail: None,
-            endpoint: Some(ep.clone()),
-            restart_needed: false,
-            spawned_new: false,
+            ..yori_sandbox::SandboxStatus::running(ep.clone(), false)
         };
-        s.live_policy = Some(super::super::convert::LiveVmPolicy::from_endpoint(&ep));
+        s.live_policy = Some(yori_sandbox::SandboxLivePolicy::from_endpoint(&ep));
     }
     let authing = daemon.sandbox_snapshot();
-    assert!(authing.udp_addr.is_empty(), "Authenticating must withhold unverified udp_addr");
-    assert_eq!(authing.effective_network, Some(yori_proto::sandbox::NetworkMode::Full));
-
-    // record_auth_failure must clear stale s.verified immediately in the same transition.
+    assert!(authing.udp_addr.is_empty() && authing.effective_network == Some(yori_proto::sandbox::NetworkMode::Full));
     daemon.record_auth_failure(yori_sandbox::SandboxPhase::IdentityMismatch, "wrong guest key".into());
     let failed = daemon.sandbox_snapshot();
     assert_eq!(failed.phase, yori_proto::sandbox::Phase::IdentityMismatch);
-    assert!(failed.verified_public_key.is_empty());
-    assert!(failed.verified_fingerprint.is_empty());
-    assert!(failed.udp_addr.is_empty());
+    assert!(
+        failed.verified_public_key.is_empty() && failed.verified_fingerprint.is_empty() && failed.udp_addr.is_empty()
+    );
     assert_eq!(failed.effective_network, Some(yori_proto::sandbox::NetworkMode::Full));
-
-    // After stopping, restarting into Starting must not resurrect the previous VM's live policy.
     let paths = yori_sandbox::SandboxPaths::for_daemon(root.join("yori"), None, None, Some(root.clone()), None);
     let mgr = std::sync::Arc::new(yori_sandbox::SandboxManager::with_provider(
         paths,
@@ -1439,9 +1421,64 @@ async fn authenticating_hides_udp_record_auth_failure_clears_verified_and_stop_c
         "Booting…",
     ));
     let restarting = daemon.sandbox_snapshot();
-    assert_eq!(restarting.phase, yori_proto::sandbox::Phase::Starting);
-    assert_eq!(restarting.effective_network, None);
-    assert_eq!(restarting.effective_mounts, None);
-    assert_eq!(restarting.target_memory_mib, None);
+    assert_eq!(
+        (restarting.phase, restarting.effective_network, restarting.effective_mounts, restarting.target_memory_mib),
+        (yori_proto::sandbox::Phase::Starting, None, None, None)
+    );
+    assert!(super::super::conflict::is_permanent_identity_conflict("guest reported an invalid Ed25519 key: bad"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn start_verification_failure_invalidates_prior_cached_authentication() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-start-inval-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let sb_key = DeviceKey::generate().unwrap().public();
+    let host_key = daemon.identity.device_key().unwrap().public();
+    let ep = yori_sandbox::SandboxEndpoint {
+        public_key: sb_key.to_string(),
+        fingerprint: sb_key.fingerprint().hex(),
+        udp_addr: "127.0.0.1:41234".into(),
+        network: Some(yori_sandbox::NetworkMode::Internet),
+        pid: 4242,
+        effective_cpus: Some(4),
+        effective_memory_mib: Some(4096),
+        target_memory_mib: Some(4096),
+        effective_mounts: Some(Vec::new()),
+    };
+    {
+        let mut s = daemon.sandbox.state.lock().unwrap();
+        s.supported = true;
+        s.authenticated = Some(super::super::AuthenticatedEndpoint {
+            generation: 1,
+            host_key,
+            public_key: sb_key,
+            udp_addr: ep.udp_addr.clone(),
+        });
+        s.live = yori_sandbox::SandboxStatus::running(ep.clone(), false);
+    }
+    daemon.invalidate_sandbox_auth();
+    let (cfg_rev, life_rev) = {
+        let s = daemon.sandbox.state.lock().unwrap();
+        assert!(s.authenticated.is_none());
+        (s.config_rev, s.lifecycle_rev)
+    };
+    let loaded = super::super::observer::LoadedSandboxState {
+        config_rev: cfg_rev,
+        lifecycle_rev: life_rev,
+        refresh_seq: 1,
+        active: yori_sandbox::ActiveState { active_generation: Some(1), ..Default::default() },
+        config: yori_sandbox::SandboxConfig::default(),
+        problems: Vec::new(),
+        live: yori_sandbox::SandboxStatus::running(ep.clone(), false),
+        live_policy: Some(yori_sandbox::SandboxLivePolicy::from_endpoint(&ep)),
+        identity: yori_sandbox::IdentityLoad::Missing,
+    };
+    assert!(daemon.apply_refreshed_state(loaded, Some(host_key), Some(sb_key)).is_some());
+    assert_eq!(daemon.sandbox_snapshot().phase, yori_proto::sandbox::Phase::Authenticating);
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -77,7 +77,7 @@ pub(super) struct SandboxRuntime {
     mount_probe_needs_rerun: bool,
     active: ActiveState,
     live: SandboxStatus,
-    live_policy: Option<convert::LiveVmPolicy>,
+    live_policy: Option<yori_sandbox::SandboxLivePolicy>,
     verified: Option<(String, String)>,
     legacy_sandbox_key: Option<PublicKey>,
     host_grant_warning_keys: Vec<PublicKey>,

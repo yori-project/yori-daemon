@@ -69,7 +69,55 @@ pub struct ControlResponse {
     pub effective_mounts: Option<Vec<crate::config::MountSpec>>,
 }
 
+/// Live supervisor-reported policy and resource telemetry preserved even when
+/// the guest daemon is not yet ready or authentication failed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SandboxLivePolicy {
+    #[serde(default)]
+    pub network: Option<NetworkMode>,
+    #[serde(default)]
+    pub effective_cpus: Option<u32>,
+    #[serde(default)]
+    pub effective_memory_mib: Option<u64>,
+    #[serde(default)]
+    pub target_memory_mib: Option<u64>,
+    #[serde(default)]
+    pub effective_mounts: Option<Vec<crate::config::MountSpec>>,
+}
+
+impl SandboxLivePolicy {
+    pub fn from_endpoint(ep: &SandboxEndpoint) -> Self {
+        Self {
+            network: ep.network,
+            effective_cpus: ep.effective_cpus,
+            effective_memory_mib: ep.effective_memory_mib,
+            target_memory_mib: ep.target_memory_mib,
+            effective_mounts: ep.effective_mounts.clone(),
+        }
+    }
+}
+
 impl ControlResponse {
+    /// Extract supervisor-reported live policy and resource telemetry even when
+    /// the guest daemon is temporarily not ready (`starting` / `stopping` / `error`).
+    pub fn live_policy(&self) -> Option<SandboxLivePolicy> {
+        if self.network.is_none()
+            && self.effective_cpus.is_none()
+            && self.effective_memory_mib.is_none()
+            && self.target_memory_mib.is_none()
+            && self.effective_mounts.is_none()
+        {
+            return None;
+        }
+        Some(SandboxLivePolicy {
+            network: self.network,
+            effective_cpus: self.effective_cpus,
+            effective_memory_mib: self.effective_memory_mib,
+            target_memory_mib: self.target_memory_mib,
+            effective_mounts: self.effective_mounts.clone(),
+        })
+    }
+
     /// Extract a [`SandboxEndpoint`] if the VM is ready and reported its key,
     /// normalizing valid Ed25519 keys to their canonical string form.
     pub fn endpoint(&self) -> Option<SandboxEndpoint> {

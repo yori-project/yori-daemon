@@ -50,6 +50,7 @@ pub use instance::{
 };
 pub use macos_host::is_host_supported;
 pub use macos_locks::InstanceLock;
+pub use protocol::SandboxLivePolicy;
 pub use provider::{
     CloneOutcome, CloneRequest, CloneTarget, CloneTransferCheck, HostIdentity, ProgressStage, RecipeKind,
     SandboxEndpoint, SandboxError, SandboxPhase, SandboxProgress, SandboxProvider, SandboxStatus, StartRequest,
