@@ -42,6 +42,7 @@ Use exactly these words in code, UI and docs.
 | Word | Meaning |
 |---|---|
 | **Machine** | A computer running the Yori daemon. Has a device key and a name (its host name unless `config.toml` says otherwise). |
+| **Sandbox** | An isolated local Linux virtual machine managed by this machine's daemon (`yori sandbox`, capability `sandbox`). It runs its own Yori daemon on loopback and is paired automatically with its host, marked `is_sandbox` so clients tell it apart from an ordinary paired machine, restrict clipboard writes, and keep host files and LAN unreachable unless explicitly allowed. |
 | **Trust store** | Who may connect to a machine, and which machines it dials: its devices (owners of this machine), its members (roles in some sessions), the machines it reaches and its live invites, every entry by key (`trust.json`). Only its daemon changes it; `yori trust` shows and changes it. |
 | **Device key** | A Yori home's Ed25519 key pair, made when its daemon first starts: the machine's identity, used by its daemon and every client of that home. Other machines trust it, never a name. |
 | **Fingerprint** | How a device key is shown to people: 16 hex digits in four groups (`4f2c 91d0 77ab a91e`), or its ends (`4f2c…a91e`). A label to compare and type (at least 8 digits name someone), never what proves who anyone is. |

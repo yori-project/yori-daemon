@@ -8,6 +8,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
+/// Maximum non-NUL Unix domain socket path length on macOS (`sizeof(sockaddr_un.sun_path) - 1`).
+pub const MAX_CONTROL_SOCKET_PATH_BYTES: usize = 103;
+
 /// Host-side directories owned by `yori-daemon` for sandbox state, plus
 /// optional legacy v0.2.x desktop paths for non-breaking migration/adoption.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,6 +93,20 @@ impl SandboxPaths {
     /// Path to the detached helper's Unix control socket inside `dir`.
     pub fn control_socket_in(dir: &Path) -> PathBuf {
         dir.join("vm.sock")
+    }
+
+    /// Validate that `vm.sock` inside `dir` fits within macOS's `sun_path` limit
+    /// before downloading images or allocating a new sandbox generation.
+    pub fn validate_control_socket_path(dir: &Path) -> Result<PathBuf, SandboxError> {
+        let sock = Self::control_socket_in(dir);
+        let len = sock.as_os_str().as_encoded_bytes().len();
+        if len > MAX_CONTROL_SOCKET_PATH_BYTES {
+            return Err(SandboxError::Config(format!(
+                "sandbox control socket path '{}' is {len} bytes (maximum {MAX_CONTROL_SOCKET_PATH_BYTES} bytes on macOS); use a shorter YORI_HOME path",
+                sock.display()
+            )));
+        }
+        Ok(sock)
     }
 
     /// Path to the mutable disk image inside `dir`.

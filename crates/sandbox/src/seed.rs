@@ -26,8 +26,9 @@ pub fn stage_seed_dir_in(seed: &Path, config: &SandboxConfig, host: &HostIdentit
     if key_trimmed.is_empty() {
         return Err(SandboxError::Config("host public key is required to pair sandbox".into()));
     }
-    record_retired_seed_host_key(seed, key_trimmed)?;
-    atomic_write_private(&seed.join("host.pub"), format!("{key_trimmed}\n").as_bytes())?;
+    let canonical_key = normalize_seed_key(key_trimmed);
+    record_retired_seed_host_key(seed, &canonical_key)?;
+    atomic_write_private(&seed.join("host.pub"), format!("{canonical_key}\n").as_bytes())?;
 
     let guest_cfg = GuestSeedConfig {
         name: config.name.clone(),
@@ -98,21 +99,44 @@ pub(crate) fn verify_image_supports_seed_keys(seed: &Path, version: &str) -> Res
     }
 }
 
+fn normalize_seed_key(raw: &str) -> String {
+    let trimmed = raw.trim();
+    crate::identity::parse_public_key(trimmed).map(|pk| pk.to_string()).unwrap_or_else(|_| trimmed.to_string())
+}
+
 fn record_retired_seed_host_key(seed: &Path, new_key: &str) -> Result<(), SandboxError> {
-    let prev = read_optional_seed_file(&seed.join("host.pub"))?.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let canonical_new = normalize_seed_key(new_key);
+    let prev =
+        read_optional_seed_file(&seed.join("host.pub"))?.map(|s| normalize_seed_key(&s)).filter(|s| !s.is_empty());
     let retired_path = seed.join("retired-hosts.pub");
-    let mut retired: Vec<String> = read_optional_seed_file(&retired_path)?
-        .map(|s| s.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect())
-        .unwrap_or_default();
+    let mut retired = load_retired_seed_keys(&retired_path)?;
     if let Some(old) = prev
-        && old != new_key
+        && old != canonical_new
         && !retired.iter().any(|k| k == &old)
     {
         retired.push(old);
     }
-    retired.retain(|k| k != new_key);
+    retired.retain(|k| k != &canonical_new);
+    write_retired_seed_keys(&retired_path, &retired)
+}
+
+fn load_retired_seed_keys(retired_path: &Path) -> Result<Vec<String>, SandboxError> {
+    let mut retired = Vec::new();
+    if let Some(existing) = read_optional_seed_file(retired_path)? {
+        for line in existing.lines().map(normalize_seed_key).filter(|l| !l.is_empty()) {
+            if !retired.iter().any(|k| k == &line) {
+                retired.push(line);
+            }
+        }
+    }
+    Ok(retired)
+}
+
+fn write_retired_seed_keys(retired_path: &Path, retired: &[String]) -> Result<(), SandboxError> {
     if !retired.is_empty() {
-        atomic_write_private(&retired_path, format!("{}\n", retired.join("\n")).as_bytes())?;
+        atomic_write_private(retired_path, format!("{}\n", retired.join("\n")).as_bytes())?;
+    } else if retired_path.exists() {
+        let _ = fs::remove_file(retired_path);
     }
     Ok(())
 }

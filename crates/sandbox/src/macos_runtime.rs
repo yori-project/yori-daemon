@@ -2,18 +2,11 @@
 //! helpers shared by the macOS virtualization provider.
 
 use crate::config::{MountSpec, NetworkMode, SandboxConfig, SandboxPaths, atomic_write_private};
-use crate::download::{ImageCacheLock, download_signed_image_locked, recover_interrupted_image_publish};
 use crate::identity::{IdentityLoad, derive_key_fingerprint};
-use crate::image::{
-    BaseImageLayout, ImageStatus, allow_unsigned_dev_images, base_image_is_current, boot_config_hash,
-    inspect_base_image, inspect_base_image_quick,
-};
-use crate::image_publish::VerifiedImageSnapshot;
+use crate::image::{BaseImageLayout, ImageStatus, boot_config_hash, inspect_base_image_quick};
 use crate::instance::ActiveState;
 use crate::protocol::{ControlRequest, ControlResponse, send_request};
-use crate::provider::{
-    CloneOutcome, CloneTarget, HostIdentity, SandboxError, SandboxPhase, SandboxProgress, SandboxStatus,
-};
+use crate::provider::{CloneOutcome, CloneTarget, HostIdentity, SandboxError, SandboxPhase, SandboxStatus};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -57,6 +50,7 @@ pub(crate) struct LaunchSpecInput<'a> {
 }
 
 pub(crate) fn prepare_launch_files(input: LaunchSpecInput<'_>, host: &HostIdentity) -> Result<PathBuf, SandboxError> {
+    SandboxPaths::validate_control_socket_path(input.dir)?;
     crate::image::create_private_dir(input.dir)?;
     create_config_if_absent(&input.paths.config_file(), input.config)?;
     let seed_dir = SandboxPaths::seed_dir_in(input.dir);
@@ -124,6 +118,30 @@ pub struct LaunchSpec {
     pub generation: Option<u64>,
 }
 
+/// Validate that the active (or next prospective) generation's `vm.sock` fits
+/// macOS's `sun_path` limit before downloading base images or allocating state.
+pub(crate) fn validate_prospective_control_socket(
+    paths: &SandboxPaths,
+    state: &ActiveState,
+) -> Result<PathBuf, SandboxError> {
+    let dir = state.active_dir(paths).unwrap_or_else(|| paths.generation_dir(state.next_generation));
+    SandboxPaths::validate_control_socket_path(&dir)
+}
+
+/// Validate persisted state, control-socket path length, and existing disk size before launch.
+pub(crate) fn preflight_active_state(
+    paths: &SandboxPaths,
+    state: &ActiveState,
+    disk_gib: u64,
+) -> Result<(), SandboxError> {
+    crate::instance::validate_startable_state(state, paths)?;
+    validate_prospective_control_socket(paths, state)?;
+    if let Some(dir) = state.active_dir(paths) {
+        crate::image::check_existing_disk_size(&SandboxPaths::disk_image_in(&dir), disk_gib)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn inspect_effective_base_image_quick(paths: &SandboxPaths) -> ImageStatus {
     match inspect_base_image_quick(&paths.image_dir()) {
         ImageStatus::Missing(why) => {
@@ -131,54 +149,6 @@ pub(crate) fn inspect_effective_base_image_quick(paths: &SandboxPaths) -> ImageS
         }
         other => other,
     }
-}
-
-pub(crate) struct ImageResolveCtx<'a> {
-    pub paths: &'a SandboxPaths,
-    pub cache: &'a std::sync::Mutex<Option<VerifiedImageSnapshot>>,
-    pub cancelled: &'a std::sync::atomic::AtomicBool,
-}
-
-pub(crate) fn resolve_base_image_cached(
-    ctx: ImageResolveCtx<'_>,
-    preverified: Option<&BaseImageLayout>,
-    on_progress: &mut dyn FnMut(SandboxProgress),
-    img_lock: &ImageCacheLock,
-) -> Result<BaseImageLayout, SandboxError> {
-    let image_dir = ctx.paths.image_dir();
-    recover_interrupted_image_publish(&image_dir, img_lock);
-    if let Some(pre) = preverified
-        && ctx.cache.lock().unwrap().as_ref().is_some_and(|snap| snap.matches_disk(pre))
-    {
-        return Ok(pre.clone());
-    }
-    let image = resolve_base_image_locked(ctx.paths, ctx.cancelled, on_progress, img_lock)?;
-    *ctx.cache.lock().unwrap() = VerifiedImageSnapshot::capture(image.clone());
-    Ok(image)
-}
-
-pub(crate) fn resolve_base_image_locked(
-    paths: &SandboxPaths,
-    cancelled: &std::sync::atomic::AtomicBool,
-    on_progress: &mut dyn FnMut(SandboxProgress),
-    img_lock: &ImageCacheLock,
-) -> Result<BaseImageLayout, SandboxError> {
-    let image_dir = paths.image_dir();
-    recover_interrupted_image_publish(&image_dir, img_lock);
-    match inspect_base_image(&image_dir) {
-        ImageStatus::Ready(layout) if base_image_is_current(&layout.version) || allow_unsigned_dev_images() => {
-            return Ok(layout);
-        }
-        ImageStatus::Corrupt(why) => return Err(SandboxError::ImageCorrupt(why)),
-        ImageStatus::Ready(_) | ImageStatus::Missing(_) => {}
-    }
-    if let Some(legacy) = paths.legacy_image_dir()
-        && let ImageStatus::Ready(layout) = inspect_base_image(&legacy)
-        && (base_image_is_current(&layout.version) || allow_unsigned_dev_images())
-    {
-        return Ok(layout);
-    }
-    download_signed_image_locked(&image_dir, cancelled, on_progress, img_lock)
 }
 
 pub(crate) fn canonicalize_and_validate_mounts(

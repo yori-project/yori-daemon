@@ -364,3 +364,29 @@ fn unreadable_generation_dir_fails_closed_as_existing_disk() {
     assert!(has_disk, "unreadable generation dir must fail closed as existing disk");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn rotating_uppercase_seeded_host_key_writes_canonical_lowercase_retired_key() {
+    let root = std::env::temp_dir().join(format!("yori-sb-canon-retire-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let seed = root.join("seed");
+    fs::create_dir_all(&seed).unwrap();
+    let old_key = yori_net::DeviceKey::generate().unwrap().public().to_string();
+    let new_key = yori_net::DeviceKey::generate().unwrap().public().to_string();
+    fs::write(seed.join("host.pub"), format!("{}\n", old_key.to_ascii_uppercase())).unwrap();
+
+    let cfg = SandboxConfig::default();
+    let host = crate::provider::HostIdentity {
+        public_key: new_key.to_ascii_uppercase(),
+        host_name: "mac".into(),
+        linux_daemon_bin: None,
+    };
+    crate::image::stage_seed_dir_in(&seed, &cfg, &host).unwrap();
+    assert_eq!(fs::read_to_string(seed.join("host.pub")).unwrap().trim(), new_key);
+    assert_eq!(
+        fs::read_to_string(seed.join("retired-hosts.pub")).unwrap().trim(),
+        old_key,
+        "retired-hosts.pub must store canonical lowercase public key for guest trust reconciliation"
+    );
+    let _ = fs::remove_dir_all(&root);
+}

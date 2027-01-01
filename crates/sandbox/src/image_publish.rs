@@ -1,20 +1,48 @@
 //! Safe atomic publication, cache locking, and crash recovery for signed sandbox base images.
 
-use crate::image::{BaseImageLayout, IMAGE_MANIFEST_FILE, IMAGE_MANIFEST_SIG_FILE, ImageStatus, inspect_base_image};
-use crate::provider::SandboxError;
+use crate::config::SandboxPaths;
+use crate::download::download_signed_image_locked;
+use crate::image::{
+    BaseImageLayout, IMAGE_MANIFEST_FILE, IMAGE_MANIFEST_SIG_FILE, ImageStatus, allow_unsigned_dev_images,
+    base_image_is_current, inspect_base_image,
+};
+use crate::provider::{SandboxError, SandboxProgress};
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub(crate) const STAGING_PREFIX: &str = ".staging-image-";
+const IMAGE_LOCK_POLL: Duration = Duration::from_millis(50);
+const IMAGE_LOCK_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Exclusive advisory lock scoped to an image cache directory (`<parent>/.yori-image.lock`)
 /// so separate daemons sharing `YORI_SANDBOX_IMAGE_DIR` serialize downloads and recovery.
+#[derive(Debug)]
 pub(crate) struct ImageCacheLock {
     _file: File,
 }
 
-pub(crate) fn acquire_image_cache_lock(image_dir: &Path) -> Result<ImageCacheLock, SandboxError> {
+/// Verified base image paired with the optional legacy cache lock that supplied it,
+/// keeping the legacy cache serialized until `prepare_launch_files` finishes pinning.
+pub(crate) struct LockedBaseImage {
+    pub layout: BaseImageLayout,
+    _legacy_lock: Option<ImageCacheLock>,
+}
+
+pub(crate) fn acquire_image_cache_lock(
+    image_dir: &Path,
+    cancelled: &AtomicBool,
+) -> Result<ImageCacheLock, SandboxError> {
+    acquire_image_cache_lock_with_timeout(image_dir, cancelled, IMAGE_LOCK_TIMEOUT)
+}
+
+pub(crate) fn acquire_image_cache_lock_with_timeout(
+    image_dir: &Path,
+    cancelled: &AtomicBool,
+    timeout: Duration,
+) -> Result<ImageCacheLock, SandboxError> {
     let parent = image_dir.parent().unwrap_or(image_dir);
     fs::create_dir_all(parent).map_err(|e| SandboxError::Io(format!("create directory {}: {e}", parent.display())))?;
     let lock_path = parent.join(".yori-image.lock");
@@ -27,15 +55,133 @@ pub(crate) fn acquire_image_cache_lock(image_dir: &Path) -> Result<ImageCacheLoc
     }
     let file = opts.open(&lock_path).map_err(|e| SandboxError::Io(format!("open {}: {e}", lock_path.display())))?;
     #[cfg(unix)]
-    {
-        use std::os::unix::io::AsRawFd;
-        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
-        if rc != 0 {
-            let err = std::io::Error::last_os_error();
+    lock_file_cancellable(&file, &lock_path, cancelled, timeout)?;
+    #[cfg(not(unix))]
+    let _ = (cancelled, timeout);
+    Ok(ImageCacheLock { _file: file })
+}
+
+#[cfg(unix)]
+fn lock_file_cancellable(
+    file: &File,
+    lock_path: &Path,
+    cancelled: &AtomicBool,
+    timeout: Duration,
+) -> Result<(), SandboxError> {
+    use std::os::unix::io::AsRawFd;
+    let started = Instant::now();
+    loop {
+        if cancelled.load(Ordering::SeqCst) {
+            return Err(SandboxError::HelperFailed("sandbox operation cancelled because daemon is stopping".into()));
+        }
+        // SAFETY: `file` is a valid open descriptor and `LOCK_EX | LOCK_NB` is a standard flock flag.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            return Ok(());
+        }
+        let err = std::io::Error::last_os_error();
+        if err.kind() != std::io::ErrorKind::WouldBlock && err.raw_os_error() != Some(libc::EINTR) {
             return Err(SandboxError::Io(format!("lock {}: {err}", lock_path.display())));
         }
+        if started.elapsed() >= timeout {
+            return Err(SandboxError::HelperFailed(
+                "timed out waiting for another sandbox image download to finish".into(),
+            ));
+        }
+        std::thread::sleep(IMAGE_LOCK_POLL);
     }
-    Ok(ImageCacheLock { _file: file })
+}
+
+pub(crate) struct ImageResolveCtx<'a> {
+    pub paths: &'a SandboxPaths,
+    pub cache: &'a Mutex<Option<VerifiedImageSnapshot>>,
+    pub cancelled: &'a AtomicBool,
+}
+
+pub(crate) fn resolve_base_image_cached(
+    ctx: ImageResolveCtx<'_>,
+    preverified: Option<&BaseImageLayout>,
+    on_progress: &mut dyn FnMut(SandboxProgress),
+    img_lock: &ImageCacheLock,
+) -> Result<LockedBaseImage, SandboxError> {
+    let image_dir = ctx.paths.image_dir();
+    recover_interrupted_image_publish(&image_dir, img_lock);
+    if let Some(pre) = preverified {
+        let legacy_lock = lock_legacy_if_backing(&image_dir, pre, ctx.cancelled)?;
+        if ctx.cache.lock().unwrap().as_ref().is_some_and(|snap| snap.matches_disk(pre)) {
+            return Ok(LockedBaseImage { layout: pre.clone(), _legacy_lock: legacy_lock });
+        }
+    }
+    let locked = resolve_base_image_locked(ctx.paths, ctx.cancelled, on_progress, img_lock)?;
+    *ctx.cache.lock().unwrap() = VerifiedImageSnapshot::capture(locked.layout.clone());
+    Ok(locked)
+}
+
+pub(crate) fn resolve_base_image_locked(
+    paths: &SandboxPaths,
+    cancelled: &AtomicBool,
+    on_progress: &mut dyn FnMut(SandboxProgress),
+    img_lock: &ImageCacheLock,
+) -> Result<LockedBaseImage, SandboxError> {
+    let image_dir = paths.image_dir();
+    recover_interrupted_image_publish(&image_dir, img_lock);
+    match inspect_base_image(&image_dir) {
+        ImageStatus::Ready(layout) if image_layout_usable(&layout) => {
+            return Ok(LockedBaseImage { layout, _legacy_lock: None });
+        }
+        ImageStatus::Corrupt(why) => return Err(SandboxError::ImageCorrupt(why)),
+        ImageStatus::Ready(_) | ImageStatus::Missing(_) => {}
+    }
+    if let Some(locked) = try_resolve_legacy_base_image(&image_dir, paths, cancelled)? {
+        return Ok(locked);
+    }
+    let layout = download_signed_image_locked(&image_dir, cancelled, on_progress, img_lock)?;
+    Ok(LockedBaseImage { layout, _legacy_lock: None })
+}
+
+fn try_resolve_legacy_base_image(
+    primary_dir: &Path,
+    paths: &SandboxPaths,
+    cancelled: &AtomicBool,
+) -> Result<Option<LockedBaseImage>, SandboxError> {
+    let Some(legacy) = paths.legacy_image_dir() else { return Ok(None) };
+    let legacy_lock = lock_legacy_dir(primary_dir, &legacy, cancelled)?;
+    match inspect_base_image(&legacy) {
+        ImageStatus::Ready(layout) if image_layout_usable(&layout) => {
+            Ok(Some(LockedBaseImage { layout, _legacy_lock: legacy_lock }))
+        }
+        _ => Ok(None),
+    }
+}
+
+fn image_layout_usable(layout: &BaseImageLayout) -> bool {
+    base_image_is_current(&layout.version) || allow_unsigned_dev_images()
+}
+
+fn lock_legacy_dir(
+    primary: &Path,
+    legacy: &Path,
+    cancelled: &AtomicBool,
+) -> Result<Option<ImageCacheLock>, SandboxError> {
+    if same_parent_dir(primary, legacy) {
+        return Ok(None);
+    }
+    let lock = acquire_image_cache_lock(legacy, cancelled)?;
+    recover_interrupted_image_publish(legacy, &lock);
+    Ok(Some(lock))
+}
+
+fn lock_legacy_if_backing(
+    primary: &Path,
+    pre: &BaseImageLayout,
+    cancelled: &AtomicBool,
+) -> Result<Option<ImageCacheLock>, SandboxError> {
+    let Some(pre_dir) = pre.kernel.parent() else { return Ok(None) };
+    lock_legacy_dir(primary, pre_dir, cancelled)
+}
+
+fn same_parent_dir(a: &Path, b: &Path) -> bool {
+    let (pa, pb) = (a.parent().unwrap_or(a), b.parent().unwrap_or(b));
+    pa == pb || matches!((fs::canonicalize(pa), fs::canonicalize(pb)), (Ok(ca), Ok(cb)) if ca == cb)
 }
 
 /// Create a new exclusive staging directory under `parent` without ever

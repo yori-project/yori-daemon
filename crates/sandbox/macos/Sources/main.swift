@@ -182,6 +182,20 @@ struct YoriVmMain {
         check(IpFilter.parseRoutedSubnets(netstatOutput: "no header here\n", vpnInterfaces: []) == nil, "missing netstat header must fail closed")
         let badRow = "Destination Gateway Flags Netif\n192.168.1&0xff00ff00 10.0.0.1 UGS utun4\n"
         check(IpFilter.parseRoutedSubnets(netstatOutput: badRow, vpnInterfaces: []) == nil, "unparseable active route must fail closed")
+        let sevenCol = """
+        Internet:
+        Destination        Gateway            Flags        Refs      Use   Netif Expire
+        default            192.168.1.1        UGScg          10      120     en0
+        198.51.100/24      100.64.0.1         UGSc            1       42   utun4
+        """
+        let parsedSeven = IpFilter.parseRoutedSubnets(netstatOutput: sevenCol, vpnInterfaces: ["utun4"])
+        check(parsedSeven != nil && IpFilter(hostSubnets: parsedSeven).isBlocked(0xC633_6405), "7-column netstat table must parse and block VPN routes")
+        let shiftedHeader = "Destination Gateway Refs Use Flags Netif\n198.51.100/24 100.64.0.1 0 12 UGS utun4\n"
+        check(IpFilter.parseRoutedSubnets(netstatOutput: shiftedHeader, vpnInterfaces: ["utun4"]) == nil, "unrecognized shifted column layout must fail closed")
+        let numericFlags = "Destination Gateway Flags Netif\n198.51.100/24 100.64.0.1 42 utun4\n"
+        check(IpFilter.parseRoutedSubnets(netstatOutput: numericFlags, vpnInterfaces: ["utun4"]) == nil, "numeric flags token must fail closed")
+        let truncatedRow = "Destination Gateway Flags Netif\n198.51.100/24 100.64.0.1 UGS\n"
+        check(IpFilter.parseRoutedSubnets(netstatOutput: truncatedRow, vpnInterfaces: ["utun4"]) == nil, "truncated route row missing Netif must fail closed")
 
         check(DnsProxy.maxUdpReplyBytes == 1472, "UDP DNS truncation threshold must fit 1500-byte NIC MTU")
         let dnsSynAck = TcpWire.buildSynAckSegment(

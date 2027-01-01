@@ -5,15 +5,15 @@ use crate::config::{SandboxConfig, SandboxPaths};
 use crate::download::download_signed_image_cancellable;
 use crate::identity::IdentityLoad;
 use crate::image::{BaseImageLayout, ImageStatus, create_private_dir};
-use crate::image_publish::VerifiedImageSnapshot;
+use crate::image_publish::{ImageResolveCtx, VerifiedImageSnapshot, resolve_base_image_cached};
 use crate::instance::{ActiveState, ensure_migrated_state, inspect_active_state};
 use crate::macos_helper::{SpawnedHelper, locate_helper_for, spawn_detached_helper};
 use crate::macos_locks::{VmLockState, acquire_instance_lock_in, is_vm_lock_held_in, vm_lock_state_in};
 pub use crate::macos_runtime::LaunchSpec;
 use crate::macos_runtime::{
-    ImageResolveCtx, LaunchSpecInput, LaunchTarget, inspect_effective_base_image_quick, parse_clone_reply,
-    prepare_launch_files, reset_state_in, resolve_base_image_cached, status_for_lock_state, status_from_reply,
-    stop_all_generations_in, stop_supervisor_in, supervisor_matches_state, verify_running_identity,
+    LaunchSpecInput, LaunchTarget, inspect_effective_base_image_quick, parse_clone_reply, preflight_active_state,
+    prepare_launch_files, reset_state_in, status_for_lock_state, status_from_reply, stop_all_generations_in,
+    stop_supervisor_in, supervisor_matches_state, validate_prospective_control_socket, verify_running_identity,
 };
 use crate::protocol::{ControlRequest, ControlResponse, send_request};
 use crate::provider::{
@@ -78,23 +78,22 @@ impl MacOsVirtualizationProvider {
         preverified: Option<&BaseImageLayout>,
         on_progress: &mut dyn FnMut(SandboxProgress),
     ) -> Result<(PathBuf, PathBuf), SandboxError> {
-        let img_lock = crate::download::acquire_image_cache_lock(&self.paths.image_dir())?;
+        let img_lock = crate::download::acquire_image_cache_lock(&self.paths.image_dir(), &self.cancelled)?;
         let ctx = ImageResolveCtx { paths: &self.paths, cache: &self.last_verified, cancelled: &self.cancelled };
-        let image = resolve_base_image_cached(ctx, preverified, on_progress, &img_lock)?;
+        let locked_image = resolve_base_image_cached(ctx, preverified, on_progress, &img_lock)?;
         self.check_cancelled()?;
         let helper = locate_helper_for(self.paths.updater_dir.as_deref(), &self.paths.yori_home)?;
         on_progress(SandboxProgress::with_stage(ProgressStage::PreparingDisk, "Preparing isolated sandbox disk…"));
-        let launch_path = prepare_launch_files(
-            LaunchSpecInput {
-                paths: &self.paths,
-                dir: target.dir,
-                generation: target.generation,
-                config: target.config,
-                image: &image,
-                control_socket: SandboxPaths::control_socket_in(target.dir),
-            },
-            target.host,
-        )?;
+        let control_socket = SandboxPaths::validate_control_socket_path(target.dir)?;
+        let spec = LaunchSpecInput {
+            paths: &self.paths,
+            dir: target.dir,
+            generation: target.generation,
+            config: target.config,
+            image: &locked_image.layout,
+            control_socket,
+        };
+        let launch_path = prepare_launch_files(spec, target.host)?;
         Ok((helper, launch_path))
     }
 
@@ -223,10 +222,7 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         crate::macos_runtime::canonicalize_and_validate_mounts(&config.mounts, &self.paths)?;
         locate_helper_for(self.paths.updater_dir.as_deref(), &self.paths.yori_home)?;
         let state = self.inspect_state()?;
-        crate::instance::validate_startable_state(&state, &self.paths)?;
-        if let Some(dir) = state.active_dir(&self.paths) {
-            crate::image::check_existing_disk_size(&SandboxPaths::disk_image_in(&dir), config.disk_gib)?;
-        }
+        preflight_active_state(&self.paths, &state, config.disk_gib)?;
         match inspect_effective_base_image_quick(&self.paths) {
             ImageStatus::Corrupt(why) => Err(SandboxError::ImageCorrupt(why)),
             ImageStatus::Ready(_) | ImageStatus::Missing(_) => Ok(()),
@@ -239,9 +235,9 @@ impl SandboxProvider for MacOsVirtualizationProvider {
     ) -> Result<Option<BaseImageLayout>, SandboxError> {
         self.require_supported()?;
         let _lock = acquire_instance_lock_in(&self.paths.instance_root())?;
-        let img_lock = crate::download::acquire_image_cache_lock(&self.paths.image_dir())?;
+        let img_lock = crate::download::acquire_image_cache_lock(&self.paths.image_dir(), &self.cancelled)?;
         let ctx = ImageResolveCtx { paths: &self.paths, cache: &self.last_verified, cancelled: &self.cancelled };
-        resolve_base_image_cached(ctx, None, on_progress, &img_lock).map(Some)
+        resolve_base_image_cached(ctx, None, on_progress, &img_lock).map(|img| Some(img.layout))
     }
     fn start(&self, config: &SandboxConfig, host: &HostIdentity) -> Result<SandboxStatus, SandboxError> {
         self.start_prepared_with_progress(StartRequest { config, host, base_image: None }, &mut |_| {})
@@ -372,6 +368,7 @@ impl MacOsVirtualizationProvider {
         on_progress: &mut dyn FnMut(SandboxProgress),
     ) -> Result<SandboxStatus, SandboxError> {
         self.check_cancelled()?;
+        validate_prospective_control_socket(&self.paths, state)?;
         let (generation, dir) = state.prepare_starting_generation(&self.paths)?;
         create_private_dir(&dir)?;
         let vm_lock = crate::macos_locks::acquire_vm_lock_nonblocking_in(&dir)?;

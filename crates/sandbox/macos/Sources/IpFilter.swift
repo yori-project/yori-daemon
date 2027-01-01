@@ -188,16 +188,17 @@ struct IpFilter: Equatable {
     static func parseRoutedSubnets(netstatOutput: String, vpnInterfaces _: Set<String>) -> [Subnet]? {
         var routes: [(network: UInt32, mask: UInt32, prefix: Int, iface: String)] = []
         var halfMaskByIface: [String: UInt8] = [:]
-        var inTable = false
+        var layout: RouteTableLayout? = nil
         for rawLine in netstatOutput.split(separator: "\n") {
             let parts = rawLine.split(whereSeparator: { $0 == " " || $0 == "\t" })
             guard !parts.isEmpty else { continue }
             if parts[0] == "Destination" {
-                inTable = true
+                guard let parsed = parseRouteHeader(parts) else { return nil }
+                layout = parsed
                 continue
             }
-            guard inTable else { continue }
-            switch parseRouteRow(parts) {
+            guard let activeLayout = layout else { continue }
+            switch parseRouteRow(parts, layout: activeLayout) {
             case .skip:
                 continue
             case .invalid:
@@ -211,7 +212,7 @@ struct IpFilter: Equatable {
                 routes.append((network, mask, prefix, iface))
             }
         }
-        guard inTable else { return nil }
+        guard layout != nil else { return nil }
         return routes.compactMap { route in
             if route.prefix == 1 && halfMaskByIface[route.iface] == 3 {
                 return nil
@@ -220,22 +221,45 @@ struct IpFilter: Equatable {
         }
     }
 
-    private enum RouteRowResult {
-        case skip
-        case route(network: UInt32, mask: UInt32, prefix: Int, iface: String)
-        case invalid
+    private struct RouteTableLayout {
+        let flagsIndex: Int
+        let netifIndex: Int
     }
 
-    private static func parseRouteRow(_ parts: [Substring]) -> RouteRowResult {
-        guard parts.count >= 4 else { return .invalid }
-        let dst = String(parts[0])
-        let flags = String(parts[2])
-        let iface = String(parts[3])
-        if dst == "default" || !flags.contains("U") || flags.contains("R") || flags.contains("B") {
-            return .skip
+    private static func parseRouteHeader(_ parts: [Substring]) -> RouteTableLayout? {
+        switch parts.map(String.init) {
+        case ["Destination", "Gateway", "Flags", "Netif"], ["Destination", "Gateway", "Flags", "Netif", "Expire"]:
+            return RouteTableLayout(flagsIndex: 2, netifIndex: 3)
+        case ["Destination", "Gateway", "Flags", "Refs", "Use", "Netif"],
+             ["Destination", "Gateway", "Flags", "Refs", "Use", "Netif", "Expire"]:
+            return RouteTableLayout(flagsIndex: 2, netifIndex: 5)
+        default:
+            return nil
         }
+    }
+
+    private enum RouteRowResult {
+        case skip, invalid
+        case route(network: UInt32, mask: UInt32, prefix: Int, iface: String)
+    }
+
+    private static func parseRouteRow(_ parts: [Substring], layout: RouteTableLayout) -> RouteRowResult {
+        guard parts.count > max(layout.flagsIndex, layout.netifIndex) else { return .invalid }
+        let (dst, flags, iface) = (String(parts[0]), String(parts[layout.flagsIndex]), String(parts[layout.netifIndex]))
+        guard isValidRouteFlags(flags), !iface.isEmpty else { return .invalid }
+        if dst == "default" || !flags.contains("U") || flags.contains("R") || flags.contains("B") { return .skip }
         guard let (network, mask, prefix) = parseNetstatDestination(dst) else { return .invalid }
         return .route(network: network, mask: mask, prefix: prefix, iface: iface)
+    }
+
+    private static func isValidRouteFlags(_ flags: String) -> Bool {
+        var hasLetter = false
+        for s in flags.unicodeScalars {
+            let v = s.value
+            if (65...90).contains(v) || (97...122).contains(v) { hasLetter = true }
+            else if v != 49 && v != 50 && v != 51 { return false }
+        }
+        return hasLetter
     }
 
     private static func parseNetstatDestination(_ dst: String) -> (UInt32, UInt32, Int)? {

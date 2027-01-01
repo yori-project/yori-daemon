@@ -48,7 +48,8 @@ fn recover_interrupted_image_publish_reclaims_verified_abandoned_staging_dirs_on
     #[cfg(unix)]
     std::os::unix::fs::symlink(&outside, root.join(".staging-image-77777")).unwrap();
 
-    let lock = acquire_image_cache_lock(&image_dir).unwrap();
+    let never = AtomicBool::new(false);
+    let lock = acquire_image_cache_lock(&image_dir, &never).unwrap();
     recover_interrupted_image_publish(&image_dir, &lock);
     assert!(!abandoned.exists(), "abandoned verified staging dir must be reclaimed");
     assert!(custom.join("keep.txt").is_file(), "staging dir with unrelated file must be preserved");
@@ -57,5 +58,71 @@ fn recover_interrupted_image_publish_reclaims_verified_abandoned_staging_dirs_on
     let unique = create_unique_staging_dir(&root, &lock).unwrap();
     assert_ne!(unique, custom, "unique staging dir must never collide with or delete pre-existing custom dir");
     assert!(custom.join("keep.txt").is_file());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn image_cache_lock_observes_cancellation_and_timeout_and_locks_legacy_cache() {
+    use crate::image_publish::{ImageResolveCtx, acquire_image_cache_lock_with_timeout, resolve_base_image_cached};
+    let root = std::env::temp_dir().join(format!("yori-sb-dl-lock-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let primary_img = root.join("yori/sandbox/images/debian-arm64");
+    let legacy_app = root.join("app");
+    let legacy_img = legacy_app.join("sandbox/images/debian-arm64");
+    fs::create_dir_all(&legacy_img).unwrap();
+
+    let never = AtomicBool::new(false);
+    let held = acquire_image_cache_lock(&primary_img, &never).unwrap();
+
+    // Contended lock must abort promptly on timeout and on cancellation.
+    let err_to = acquire_image_cache_lock_with_timeout(&primary_img, &never, Duration::from_millis(80))
+        .expect_err("contended image lock must time out");
+    assert!(err_to.to_string().contains("timed out"), "unexpected error: {err_to}");
+
+    let cancel = std::sync::Arc::new(AtomicBool::new(false));
+    let c2 = cancel.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(60));
+        c2.store(true, Ordering::SeqCst);
+    });
+    let started = Instant::now();
+    let err_cancel = acquire_image_cache_lock_with_timeout(&primary_img, &cancel, Duration::from_secs(10))
+        .expect_err("contended image lock must abort on cancellation");
+    assert!(err_cancel.to_string().contains("cancelled"), "unexpected error: {err_cancel}");
+    assert!(started.elapsed() < Duration::from_secs(2));
+
+    // When resolving an unsigned dev image from legacy_image_dir, the legacy cache lock must stay held.
+    for (name, bytes) in [("vmlinux", b"k".as_slice()), ("initrd.img", b"i"), ("rootfs.img", b"r")] {
+        fs::write(legacy_img.join(name), bytes).unwrap();
+    }
+    let manifest = crate::image::ImageManifest {
+        version: "0.3.0-debian12".into(),
+        arch: "aarch64".into(),
+        kernel: "vmlinux".into(),
+        kernel_sha256: crate::image::sha256_file(&legacy_img.join("vmlinux")).unwrap(),
+        initrd: "initrd.img".into(),
+        initrd_sha256: crate::image::sha256_file(&legacy_img.join("initrd.img")).unwrap(),
+        rootfs: "rootfs.img".into(),
+        rootfs_sha256: crate::image::sha256_file(&legacy_img.join("rootfs.img")).unwrap(),
+    };
+    fs::write(legacy_img.join(IMAGE_MANIFEST_FILE), serde_json::to_vec(&manifest).unwrap()).unwrap();
+    // SAFETY: unit test sets dev-unsigned opt-in strictly for local fixture resolution.
+    unsafe { std::env::set_var(crate::image::ALLOW_UNSIGNED_ENV, "1") };
+    let paths = crate::SandboxPaths::for_daemon(root.join("yori"), Some(legacy_app), None, Some(root.clone()), None);
+    let cache = std::sync::Mutex::new(None);
+    let ctx = ImageResolveCtx { paths: &paths, cache: &cache, cancelled: &never };
+    let locked = resolve_base_image_cached(ctx, None, &mut |_| {}, &held).unwrap();
+    assert!(
+        acquire_image_cache_lock_with_timeout(&legacy_img, &never, Duration::from_millis(80)).is_err(),
+        "legacy image cache must remain locked while LockedBaseImage is held"
+    );
+    drop(locked);
+    assert!(
+        acquire_image_cache_lock_with_timeout(&legacy_img, &never, Duration::from_millis(200)).is_ok(),
+        "legacy image cache lock must release once LockedBaseImage is dropped"
+    );
+    // SAFETY: restore environment.
+    unsafe { std::env::remove_var(crate::image::ALLOW_UNSIGNED_ENV) };
     let _ = fs::remove_dir_all(&root);
 }

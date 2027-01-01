@@ -346,3 +346,16 @@ fn legacy_dir_without_active_generation_is_rejected_on_load_and_hides_active_dir
     assert!(after.next_generation >= 5, "reset floor must advance past recorded active_generation");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn overlong_control_socket_path_is_rejected_before_launch() {
+    let long_home = PathBuf::from(format!("/tmp/{}", "a".repeat(80)));
+    let paths = SandboxPaths::for_daemon(long_home, None, None, None, None);
+    let state = ActiveState::default();
+    let err = crate::macos_runtime::validate_prospective_control_socket(&paths, &state)
+        .expect_err("control socket path over 103 bytes must fail preflight");
+    assert!(err.to_string().contains("103 bytes"), "unexpected error: {err}");
+
+    let short_paths = SandboxPaths::for_daemon(PathBuf::from("/tmp/yori-s"), None, None, None, None);
+    assert!(crate::macos_runtime::validate_prospective_control_socket(&short_paths, &state).is_ok());
+}
