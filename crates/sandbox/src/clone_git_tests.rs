@@ -427,3 +427,15 @@ fn verify_bundle_head_rejects_mismatched_head_or_branch_oid() {
     assert!(crate::clone_fs::verify_bundle_head(&drifted_branch, oid_a, "refs/heads/main").is_err());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn git_config_parser_accepts_quoted_format_version_objectformat_and_filemode() {
+    let sha1 = super::parse_safe_git_settings(b"[core]\n\trepositoryformatversion = \"0\"\n\tfilemode = \"false\"\n")
+        .expect("quoted v0 config must parse");
+    assert_eq!((sha1.format == super::GitObjectFormat::Sha1, sha1.filemode), (true, false));
+    let sha256 = super::parse_safe_git_settings(
+        b"[core]\n\trepositoryformatversion = \"1\"\n[extensions]\n\tobjectformat = \"sha256\"\n",
+    )
+    .expect("quoted v1 sha256 config must parse");
+    assert_eq!((sha256.format == super::GitObjectFormat::Sha256, sha256.filemode), (true, true));
+}

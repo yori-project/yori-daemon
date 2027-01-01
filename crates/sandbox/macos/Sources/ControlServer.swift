@@ -8,13 +8,16 @@ final class ControlServer: @unchecked Sendable {
     private static let writeDeadlineSecs: TimeInterval = 5.0
 
     private let socketPath: String
-    private let listenFd: Int32
     private let state: VmState
     private let onStop: @Sendable () -> Void
     private let onClone: @Sendable (CloneSpec) -> GuestCloneReply
+    private let acceptQueue = DispatchQueue(label: "yori.vm.control.accept")
     private let queue = DispatchQueue(label: "yori.vm.control", attributes: .concurrent)
     private let clientSlots = DispatchSemaphore(value: maxConcurrentClients)
+    private let stateLock = NSLock()
+    private var listenFd: Int32
     private var running = true
+    private var acceptDone: DispatchSemaphore?
 
     init(
         socketPath: String,
@@ -63,15 +66,21 @@ final class ControlServer: @unchecked Sendable {
     }
 
     func start() {
-        queue.async { [weak self] in
-            guard let self else { return }
-            while self.running {
-                let client = Darwin.accept(self.listenFd, nil, nil)
+        let done = DispatchSemaphore(value: 0)
+        stateLock.lock()
+        guard running, acceptDone == nil else { stateLock.unlock(); return }
+        acceptDone = done
+        stateLock.unlock()
+
+        acceptQueue.async { [weak self] in
+            defer { done.signal() }
+            while let self {
+                let fd = self.activeListenFd()
+                guard fd >= 0 else { break }
+                let client = Darwin.accept(fd, nil, nil)
                 if client < 0 {
-                    if !self.running { break }
-                    if errno == EMFILE || errno == ENFILE {
-                        usleep(50_000)
-                    }
+                    if !self.isRunning() || errno == EBADF || errno == EINVAL { break }
+                    if errno == EMFILE || errno == ENFILE { usleep(50_000) }
                     continue
                 }
                 if self.clientSlots.wait(timeout: .now()) != .success {
@@ -87,9 +96,33 @@ final class ControlServer: @unchecked Sendable {
     }
 
     func stop() {
+        stateLock.lock()
+        let wasRunning = running
         running = false
-        Darwin.close(listenFd)
+        let fd = listenFd
+        listenFd = -1
+        let done = acceptDone
+        acceptDone = nil
+        stateLock.unlock()
+        guard wasRunning else { return }
+        if fd >= 0 {
+            Darwin.shutdown(fd, SHUT_RDWR)
+            Darwin.close(fd)
+        }
         unlink(socketPath)
+        _ = done?.wait(timeout: .now() + .seconds(1))
+    }
+
+    private func isRunning() -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return running
+    }
+
+    private func activeListenFd() -> Int32 {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return running ? listenFd : -1
     }
 
     private func handleClient(fd: Int32) {

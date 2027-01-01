@@ -101,6 +101,7 @@ message SandboxState {
   uint64 state_rev = 21;
   optional SandboxActiveOperation active_operation = 22;
   optional SandboxEffectiveMounts effective_mounts = 23;
+  optional bool effective_rosetta = 24;
 }
 
 message SandboxEffectiveMounts {

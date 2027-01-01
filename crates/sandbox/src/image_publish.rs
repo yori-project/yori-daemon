@@ -235,14 +235,17 @@ pub(crate) fn recover_interrupted_image_publish(image_dir: &Path, _lock: &ImageC
     cleanup_abandoned_staging_dirs(image_dir, None);
 }
 
+fn marker_matches_owner(marker: &Path, expected_owner: &str) -> bool {
+    let limit = expected_owner.len().max(128) as u64;
+    matches!(crate::paths::read_regular_text_bounded(marker, limit), Ok(Some(text)) if text == expected_owner)
+}
+
 fn remove_leftover_owner_markers(image_dir: &Path) {
     let owner = expected_staging_owner(image_dir);
     let mut removed = false;
     for marker_name in [STAGING_OWNER_MARKER, BACKUP_OWNER_MARKER] {
         let marker = image_dir.join(marker_name);
-        if fs::symlink_metadata(&marker).is_ok_and(|m| m.is_file())
-            && fs::read_to_string(&marker).is_ok_and(|s| s == owner)
-        {
+        if marker_matches_owner(&marker, &owner) {
             let _ = fs::remove_file(&marker);
             removed = true;
         }
@@ -253,12 +256,8 @@ fn remove_leftover_owner_markers(image_dir: &Path) {
 }
 
 fn is_owned_backup_dir(backup: &Path, image_dir: &Path) -> bool {
-    if !fs::symlink_metadata(backup).is_ok_and(|m| m.is_dir()) {
-        return false;
-    }
-    let marker = backup.join(BACKUP_OWNER_MARKER);
-    fs::symlink_metadata(&marker).is_ok_and(|m| m.is_file())
-        && fs::read_to_string(&marker).is_ok_and(|s| s == expected_staging_owner(image_dir))
+    fs::symlink_metadata(backup).is_ok_and(|m| m.is_dir())
+        && marker_matches_owner(&backup.join(BACKUP_OWNER_MARKER), &expected_staging_owner(image_dir))
         && ensure_known_image_files(backup, true).is_ok()
 }
 
@@ -302,13 +301,8 @@ fn cleanup_abandoned_staging_dirs(image_dir: &Path, keep: Option<&Path>) {
 }
 
 fn is_owned_abandoned_staging_dir(entry: &fs::DirEntry, path: &Path, expected_owner: &str) -> bool {
-    if !entry.file_type().is_ok_and(|ft| ft.is_dir()) {
-        return false;
-    }
-    let marker = path.join(STAGING_OWNER_MARKER);
-    let Ok(meta) = fs::symlink_metadata(&marker) else { return false };
-    meta.is_file()
-        && fs::read_to_string(&marker).is_ok_and(|s| s == expected_owner)
+    entry.file_type().is_ok_and(|ft| ft.is_dir())
+        && marker_matches_owner(&path.join(STAGING_OWNER_MARKER), expected_owner)
         && ensure_known_image_files(path, true).is_ok()
 }
 

@@ -7105,6 +7105,8 @@ pub struct SandboxState {
     pub active_operation: ::core::option::Option<SandboxActiveOperation>,
     #[prost(message, optional, tag = "23")]
     pub effective_mounts: ::core::option::Option<SandboxEffectiveMounts>,
+    #[prost(bool, optional, tag = "24")]
+    pub effective_rosetta: ::core::option::Option<bool>,
 }
 impl ::prost::Name for SandboxState {
     const NAME: &'static str = "SandboxState";

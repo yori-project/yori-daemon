@@ -174,6 +174,13 @@ mod tests {
         install_synced_marker_atomic(&dst, &tmp_marker, b"yori-image-target:image\n").unwrap();
         assert!(!tmp_marker.exists());
         assert_eq!(fs::read_to_string(&dst).unwrap(), "yori-image-target:image\n");
+
+        // Oversized staging owner marker must be treated as unowned without deleting the directory.
+        let rogue = root.join(".staging-image-999-1-0");
+        fs::create_dir_all(&rogue).unwrap();
+        fs::write(rogue.join(".yori-image-staging"), vec![b'x'; 256 * 1024]).unwrap();
+        crate::image_publish::recover_interrupted_image_publish(&image_dir, &lock);
+        assert!(rogue.is_dir(), "staging dir with oversized marker must be treated as unowned");
         let _ = fs::remove_dir_all(&root);
     }
 }

@@ -5,6 +5,7 @@
 //! repository's `.git/config` (blocking `filter.*.clean`, `filter.*.process`,
 //! `core.fsmonitor`, `core.sshCommand`, `diff.*.textconv`, and `include.*`).
 
+use crate::clone_fs::parse_head_branch_ref;
 #[cfg(unix)]
 use crate::clone_fs::{
     DevIno, ensure_entry_absent, file_dev_ino, open_dir_nofollow, open_optional_dir_nofollow,
@@ -303,21 +304,6 @@ fn create_private_git_dir(staging_dir: &Path, stamp: &str) -> Result<PathBuf, Sa
     Ok(dir)
 }
 
-fn parse_head_branch_ref(head_bytes: &[u8]) -> Result<String, SandboxError> {
-    let text = std::str::from_utf8(head_bytes).map_err(|_| {
-        SandboxError::Config(
-            "repository HEAD contains a non-UTF-8 branch name; switch to a UTF-8 branch or mount the folder instead"
-                .into(),
-        )
-    })?;
-    let line = text.strip_suffix('\n').unwrap_or(text);
-    let line = line.strip_suffix('\r').unwrap_or(line);
-    Ok(match line.strip_prefix("ref: ") {
-        Some(rest) if rest.starts_with("refs/heads/") => rest.to_string(),
-        _ => String::new(),
-    })
-}
-
 fn parse_safe_git_settings(config_bytes: &[u8]) -> Result<SafeGitSettings, SandboxError> {
     let text = String::from_utf8_lossy(config_bytes);
     let (mut section, mut version, mut settings) =
@@ -345,7 +331,8 @@ fn apply_git_config_entry(
     version: &mut u32,
     settings: &mut SafeGitSettings,
 ) -> Result<(), SandboxError> {
-    let (key, val) = (raw_key.to_ascii_lowercase(), raw_val.to_ascii_lowercase());
+    let key = raw_key.to_ascii_lowercase();
+    let val = unquote_git_scalar(raw_val).to_ascii_lowercase();
     if section == "core" && key == "repositoryformatversion" {
         *version = parse_repo_format_version(&val)?;
     } else if section == "core" && key == "filemode" {
@@ -356,12 +343,21 @@ fn apply_git_config_entry(
     Ok(())
 }
 
+fn unquote_git_scalar(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let Some(inner) = trimmed.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else { return trimmed.to_string() };
+    let (mut out, mut chars) = (String::with_capacity(inner.len()), inner.chars());
+    while let Some(ch) = chars.next() {
+        out.push(if ch == '\\' { chars.next().unwrap_or(ch) } else { ch });
+    }
+    out
+}
+
 fn parse_git_bool(val: &str) -> Result<bool, SandboxError> {
-    let unquoted = val.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(val);
-    match unquoted {
+    match val {
         "" | "false" | "no" | "off" => Ok(false),
         "true" | "yes" | "on" => Ok(true),
-        _ => unquoted
+        _ => val
             .parse::<i64>()
             .map(|n| n != 0)
             .map_err(|_| SandboxError::Config(format!("invalid core.filemode '{val}'"))),

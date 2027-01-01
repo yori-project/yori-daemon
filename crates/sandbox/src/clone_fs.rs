@@ -200,3 +200,18 @@ fn record_bundle_ref_match(line: &[u8], expected: &str, head_ref: &str, saw_head
         *saw_branch = true;
     }
 }
+
+pub(crate) fn parse_head_branch_ref(head_bytes: &[u8]) -> Result<String, SandboxError> {
+    let text = std::str::from_utf8(head_bytes).map_err(|_| {
+        SandboxError::Config(
+            "repository HEAD contains a non-UTF-8 branch name; switch to a UTF-8 branch or mount the folder instead"
+                .into(),
+        )
+    })?;
+    let line = text.strip_suffix('\n').unwrap_or(text);
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    Ok(match line.strip_prefix("ref: ") {
+        Some(rest) if rest.starts_with("refs/heads/") => rest.to_string(),
+        _ => String::new(),
+    })
+}

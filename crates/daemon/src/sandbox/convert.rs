@@ -201,11 +201,51 @@ pub(super) struct SnapshotInput<'a> {
     pub state_rev: u64,
 }
 
+struct EffectiveLive {
+    network: Option<proto::NetworkMode>,
+    cpus: u32,
+    memory_mib: u64,
+    target_memory_mib: Option<u64>,
+    mounts: Option<Vec<proto::Mount>>,
+    rosetta: Option<bool>,
+}
+
+fn effective_live(policy: Option<&SandboxLivePolicy>, config: &SandboxConfig, is_stopped: bool) -> EffectiveLive {
+    match policy {
+        Some(p) => EffectiveLive {
+            network: p.network.map(proto_network),
+            cpus: p.effective_cpus.unwrap_or(0),
+            memory_mib: p.effective_memory_mib.unwrap_or(0),
+            target_memory_mib: p.target_memory_mib,
+            mounts: p.effective_mounts.as_deref().map(proto_mounts),
+            rosetta: p.effective_rosetta,
+        },
+        None if is_stopped => {
+            let eff = resolve_resources(config, detect_host_resources());
+            EffectiveLive {
+                network: None,
+                cpus: eff.cpus,
+                memory_mib: eff.memory_mib,
+                target_memory_mib: None,
+                mounts: None,
+                rosetta: None,
+            }
+        }
+        None => EffectiveLive {
+            network: None,
+            cpus: 0,
+            memory_mib: 0,
+            target_memory_mib: None,
+            mounts: None,
+            rosetta: None,
+        },
+    }
+}
+
 pub(super) fn proto_state(input: SnapshotInput<'_>) -> proto::State {
     let (recipe, unsupported_reason) = proto_recipe(input.recipe);
     let (verified_public_key, verified_fingerprint) =
         input.verified.map(|(k, fp)| (k.clone(), fp.clone())).unwrap_or_default();
-    let eff = resolve_resources(input.config, detect_host_resources());
     let is_stopped =
         matches!(input.live.phase, SandboxPhase::Off | SandboxPhase::ImageMissing | SandboxPhase::Unsupported);
     let udp_addr = (input.authenticated && input.live.phase == SandboxPhase::Running)
@@ -217,20 +257,8 @@ pub(super) fn proto_state(input: SnapshotInput<'_>) -> proto::State {
         .as_ref()
         .or(input.live.live_policy.as_ref())
         .or_else(|| (!is_stopped).then_some(input.live_policy).flatten());
-    // Report measured live resources and policy from the supervisor whenever
-    // the VM is live (even across auth/recovery failures where endpoint identity
-    // is hidden), and planned next-boot resources only when known stopped.
-    let (effective_network, effective_cpus, effective_memory_mib, target_memory_mib, effective_mounts) = match policy {
-        Some(p) => (
-            p.network.map(proto_network),
-            p.effective_cpus.unwrap_or(0),
-            p.effective_memory_mib.unwrap_or(0),
-            p.target_memory_mib,
-            p.effective_mounts.as_deref().map(proto_mounts),
-        ),
-        None if is_stopped => (None, eff.cpus, eff.memory_mib, None, None),
-        None => (None, 0, 0, None, None),
-    };
+    // Report measured live resources and policy whenever the VM is live, and planned next-boot resources only when stopped.
+    let eff = effective_live(policy, input.config, is_stopped);
     let unsupported_reason =
         if input.supported { String::new() } else { input.live.detail.clone().unwrap_or(unsupported_reason) };
     let problems = effective_problems(&input, policy, is_stopped);
@@ -242,7 +270,7 @@ pub(super) fn proto_state(input: SnapshotInput<'_>) -> proto::State {
         format: proto_format(input.active.format),
         generation: input.active.active_generation,
         config: proto_config(input.config),
-        effective_network,
+        effective_network: eff.network,
         restart_needed: input.live.restart_needed,
         verified_public_key,
         verified_fingerprint,
@@ -252,15 +280,16 @@ pub(super) fn proto_state(input: SnapshotInput<'_>) -> proto::State {
         last_operation: input.active.last_operation.as_ref().map(proto_outcome),
         detail: input.live.detail.clone().unwrap_or_default(),
         problems,
-        effective_cpus,
-        effective_memory_mib,
-        target_memory_mib,
+        effective_cpus: eff.cpus,
+        effective_memory_mib: eff.memory_mib,
+        target_memory_mib: eff.target_memory_mib,
         state_rev: input.state_rev,
         active_operation: input
             .active
             .active_operation
             .map(|(id, kind)| proto::ActiveOperation { id, kind: proto_operation(kind) }),
-        effective_mounts,
+        effective_mounts: eff.mounts,
+        effective_rosetta: eff.rosetta,
     }
 }
 

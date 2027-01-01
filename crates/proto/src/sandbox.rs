@@ -76,6 +76,9 @@ pub struct State {
     /// Live host folder mounts currently active inside a running VM, or `None`
     /// when stopped or when an adopted legacy supervisor cannot report them.
     pub effective_mounts: Option<Vec<Mount>>,
+    /// Live Rosetta x86_64 emulation state in the running VM, or `None` when
+    /// stopped or not yet reported by the guest/supervisor.
+    pub effective_rosetta: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

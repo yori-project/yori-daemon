@@ -198,6 +198,7 @@ fn state_of(s: wire::SandboxState) -> Result<State> {
         state_rev: s.state_rev,
         active_operation: s.active_operation.map(active_op_of),
         effective_mounts: s.effective_mounts.map(|e| mounts_of(e.mounts)).transpose()?,
+        effective_rosetta: s.effective_rosetta,
     })
 }
 
@@ -226,6 +227,7 @@ fn wire_state(s: &State) -> wire::SandboxState {
         state_rev: s.state_rev,
         active_operation: s.active_operation.map(wire_active_op),
         effective_mounts: s.effective_mounts.as_ref().map(|m| wire::SandboxEffectiveMounts { mounts: wire_mounts(m) }),
+        effective_rosetta: s.effective_rosetta,
     }
 }
 

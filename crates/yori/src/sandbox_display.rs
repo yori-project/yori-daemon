@@ -29,6 +29,7 @@ fn print_json(state: &State) -> Result<()> {
         "memory_mib": state.config.memory_mib,
         "disk_gib": state.config.disk_gib,
         "rosetta": state.config.rosetta,
+        "effective_rosetta": state.effective_rosetta,
         "restart_needed": state.restart_needed,
         "verified_fingerprint": state.verified_fingerprint,
         "udp_addr": state.udp_addr,
@@ -59,9 +60,10 @@ fn print_human(state: &State) {
     }
     let net_summary = format_network_summary(state);
     let res_summary = format_resource_summary(state);
+    let rosetta_summary = format_rosetta_summary(state);
     println!(
-        "policy:  network={} resources={} disk={}GiB rosetta={}",
-        net_summary, res_summary, state.config.disk_gib, state.config.rosetta,
+        "policy:  network={net_summary} resources={res_summary} disk={}GiB rosetta={rosetta_summary}",
+        state.config.disk_gib
     );
     print_optional_fields(state);
     for line in format_mount_lines(state) {
@@ -113,6 +115,16 @@ fn format_network_summary(state: &State) -> String {
     match state.effective_network {
         Some(live) if live != state.config.network => format!("{} (configured: {configured})", network_word(live)),
         Some(live) => network_word(live).to_string(),
+        None if phase_may_have_running_vm(state.phase) => format!("unknown (configured: {configured})"),
+        None => configured.to_string(),
+    }
+}
+
+fn format_rosetta_summary(state: &State) -> String {
+    let configured = state.config.rosetta;
+    match state.effective_rosetta {
+        Some(live) if live != configured => format!("{live} (configured: {configured})"),
+        Some(live) => live.to_string(),
         None if phase_may_have_running_vm(state.phase) => format!("unknown (configured: {configured})"),
         None => configured.to_string(),
     }
@@ -351,5 +363,14 @@ mod tests {
         s.config.mounts = vec![mount_a.clone()];
         s.effective_mounts = Some(vec![mount_a]);
         assert_eq!(format_mount_lines(&s), vec!["mount:   /tmp/a -> /workspace/a"]);
+
+        // Rosetta summary distinguishes live, configured, and unknown while running.
+        s.config.rosetta = false;
+        s.effective_rosetta = Some(true);
+        assert_eq!(format_rosetta_summary(&s), "true (configured: false)");
+        s.effective_rosetta = None;
+        assert_eq!(format_rosetta_summary(&s), "unknown (configured: false)");
+        s.phase = Phase::Off;
+        assert_eq!(format_rosetta_summary(&s), "false");
     }
 }

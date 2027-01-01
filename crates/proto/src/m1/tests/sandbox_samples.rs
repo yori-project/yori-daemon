@@ -150,6 +150,7 @@ pub(super) fn told() -> Vec<ServerMsg> {
             state_rev: (idx as u64) + 1,
             active_operation: (idx == 1).then_some(ActiveOperation { id: 2, kind: OperationKind::Start }),
             effective_mounts: (idx % 2 == 0).then(|| base_config.mounts.clone()),
+            effective_rosetta: (idx % 2 == 0).then_some(idx % 4 == 0),
         };
         replies.push(Reply::State(Box::new(state)));
     }
