@@ -146,3 +146,57 @@ pub(crate) fn optional_entry_is_regular(
     }
     Ok(true)
 }
+
+/// Verify that a created Git bundle exports `expected_oid` for `HEAD` (and for
+/// `head_ref` when cloning an attached branch) so concurrent Git updates cannot
+/// bypass pre-bundle tree validation.
+pub(crate) fn verify_bundle_head(
+    bundle_path: &std::path::Path,
+    expected_oid: &str,
+    head_ref: &str,
+) -> Result<(), SandboxError> {
+    use std::io::{BufRead, BufReader};
+    let file = std::fs::File::open(bundle_path)
+        .map_err(|e| SandboxError::Io(format!("open git bundle {}: {e}", bundle_path.display())))?;
+    let mut reader = BufReader::new(file);
+    let mut line = Vec::new();
+    verify_bundle_magic(&mut reader, &mut line)?;
+    let (mut saw_head, mut saw_branch) = (false, head_ref.is_empty());
+    for _ in 0..200_000 {
+        line.clear();
+        let n = reader.read_until(b'\n', &mut line).map_err(|e| SandboxError::Io(format!("read git bundle: {e}")))?;
+        if n == 0 || line == b"\n" || line == b"\r\n" {
+            break;
+        }
+        record_bundle_ref_match(&line, expected_oid, head_ref, &mut saw_head, &mut saw_branch);
+    }
+    if saw_head && saw_branch {
+        return Ok(());
+    }
+    Err(SandboxError::Config(
+        "repository HEAD or checked-out branch changed during cloning; retry once Git finishes".into(),
+    ))
+}
+
+fn verify_bundle_magic(reader: &mut impl std::io::BufRead, line: &mut Vec<u8>) -> Result<(), SandboxError> {
+    let n = reader.read_until(b'\n', line).map_err(|e| SandboxError::Io(format!("read git bundle: {e}")))?;
+    let hdr = String::from_utf8_lossy(&line[..n]);
+    if hdr.starts_with("# v2 git bundle") || hdr.starts_with("# v3 git bundle") {
+        Ok(())
+    } else {
+        Err(SandboxError::Io("created git bundle has invalid header".into()))
+    }
+}
+
+fn record_bundle_ref_match(line: &[u8], expected: &str, head_ref: &str, saw_head: &mut bool, saw_branch: &mut bool) {
+    let text = String::from_utf8_lossy(line);
+    let Some((oid, refname)) = text.trim_end_matches(['\r', '\n']).split_once(' ') else { return };
+    if !oid.eq_ignore_ascii_case(expected) {
+        return;
+    }
+    if refname == "HEAD" {
+        *saw_head = true;
+    } else if !head_ref.is_empty() && refname == head_ref {
+        *saw_branch = true;
+    }
+}

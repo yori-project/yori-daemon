@@ -409,3 +409,21 @@ fn git_packaging_preserves_core_filemode_false_for_clean_checkouts() {
     assert!(packaged.is_git && packaged.path.is_file());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn verify_bundle_head_rejects_mismatched_head_or_branch_oid() {
+    let root = std::env::temp_dir().join(format!("yori-sb-bundle-head-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let oid_a = "1111111111111111111111111111111111111111";
+    let oid_b = "2222222222222222222222222222222222222222";
+    let bundle = root.join("ok.bundle");
+    fs::write(&bundle, format!("# v2 git bundle\n{oid_a} HEAD\n{oid_a} refs/heads/main\n\nPACK")).unwrap();
+    crate::clone_fs::verify_bundle_head(&bundle, oid_a, "refs/heads/main").unwrap();
+    assert!(crate::clone_fs::verify_bundle_head(&bundle, oid_b, "refs/heads/main").is_err());
+
+    let drifted_branch = root.join("drift.bundle");
+    fs::write(&drifted_branch, format!("# v2 git bundle\n{oid_a} HEAD\n{oid_b} refs/heads/main\n\nPACK")).unwrap();
+    assert!(crate::clone_fs::verify_bundle_head(&drifted_branch, oid_a, "refs/heads/main").is_err());
+    let _ = fs::remove_dir_all(&root);
+}

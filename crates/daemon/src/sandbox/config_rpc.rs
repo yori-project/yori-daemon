@@ -14,16 +14,14 @@ const PROGRESS_THROTTLE: Duration = Duration::from_millis(120);
 
 impl Daemon {
     pub(super) async fn handle_save_config(&self, id: u64, incoming: yori_proto::sandbox::Config) -> Result<ServerMsg> {
-        let _cfg_guard = self.sandbox.config_lock.lock().await;
-        self.not_handing_over()?;
-        self.ensure_sandbox_unsealed()?;
         let mgr = self.sandbox_manager()?;
-        let existing = self.load_latest_config_for_mutation(&mgr).await?;
-        let next = convert::sandbox_config(incoming, &existing)?;
-        let (m, me, prev_mounts) = (mgr.clone(), self.me.clone(), existing.mounts);
-        let saved =
-            tokio::task::spawn_blocking(move || commit_saved_sandbox_config(&me, &m, next, prev_mounts)).await??;
-        self.finish_saved_config(&mgr, saved).await;
+        self.run_config_tx(&mgr, move |d, m, existing| {
+            d.not_handing_over()?;
+            let next = convert::sandbox_config(incoming, &existing)?;
+            let saved = commit_saved_sandbox_config(d, m, next, existing.mounts)?;
+            Ok(Some((saved, ())))
+        })
+        .await?;
         Ok(ServerMsg::Sandbox { id, reply: Reply::State(Box::new(self.sandbox_snapshot())) })
     }
 
@@ -32,13 +30,14 @@ impl Daemon {
         id: u64,
         patch: yori_proto::sandbox::ConfigPatch,
     ) -> Result<ServerMsg> {
-        let _cfg_guard = self.sandbox.config_lock.lock().await;
-        self.not_handing_over()?;
-        self.ensure_sandbox_unsealed()?;
         let mgr = self.sandbox_manager()?;
-        let existing = self.load_latest_config_for_mutation(&mgr).await?;
-        let next = convert::apply_config_patch(&existing, patch)?;
-        self.save_config_scalars_checked(&mgr, next).await?;
+        self.run_config_tx(&mgr, move |d, m, existing| {
+            d.not_handing_over()?;
+            let next = convert::apply_config_patch(&existing, patch)?;
+            d.sandbox.commit_disk_if_unsealed(|| m.save_config_scalars_only(&next).map_err(anyhow::Error::from))?;
+            Ok(Some((next, ())))
+        })
+        .await?;
         Ok(ServerMsg::Sandbox { id, reply: Reply::State(Box::new(self.sandbox_snapshot())) })
     }
 
@@ -48,26 +47,18 @@ impl Daemon {
         host_path: String,
         expected_generation: Option<u64>,
     ) -> Result<ServerMsg> {
-        let _cfg_guard = self.sandbox.config_lock.lock().await;
-        self.not_handing_over()?;
-        self.ensure_sandbox_unsealed()?;
         let mgr = self.sandbox_manager()?;
-        let next = self.load_latest_config_for_mutation(&mgr).await?;
-        let m = mgr.clone();
-        let me = self.me.clone();
-        let saved = tokio::task::spawn_blocking(move || {
-            let mut next = next;
-            let d = ensure_unsealed_daemon(&me)?;
-            ensure_generation_for_mount(&m, expected_generation)?;
+        self.run_config_tx(&mgr, move |d, m, mut next| {
+            d.not_handing_over()?;
+            ensure_generation_for_mount(m, expected_generation)?;
             next.add_mount(PathBuf::from(host_path), m.paths())?;
             d.sandbox.commit_disk_if_unsealed(|| {
-                ensure_generation_for_mount(&m, expected_generation)?;
+                ensure_generation_for_mount(m, expected_generation)?;
                 m.save_config_scalars_only(&next).map_err(anyhow::Error::from)
             })?;
-            Ok::<_, anyhow::Error>(next)
+            Ok(Some((next, ())))
         })
-        .await??;
-        self.finish_saved_config(&mgr, saved).await;
+        .await?;
         Ok(ServerMsg::Sandbox { id, reply: Reply::State(Box::new(self.sandbox_snapshot())) })
     }
 
@@ -77,17 +68,51 @@ impl Daemon {
         guest_name: String,
         expected_host_path: Option<String>,
     ) -> Result<ServerMsg> {
-        let _cfg_guard = self.sandbox.config_lock.lock().await;
-        self.not_handing_over()?;
-        self.ensure_sandbox_unsealed()?;
         let mgr = self.sandbox_manager()?;
-        let mut next = self.load_latest_config_for_mutation(&mgr).await?;
-        let want = expected_host_path.as_deref().filter(|s| !s.is_empty());
-        if !next.remove_mount_matching(&guest_name, want) {
+        let removed = self
+            .run_config_tx(&mgr, move |d, m, mut next| {
+                d.not_handing_over()?;
+                let want = expected_host_path.as_deref().filter(|s| !s.is_empty());
+                if !next.remove_mount_matching(&guest_name, want) {
+                    return Ok(None);
+                }
+                d.sandbox.commit_disk_if_unsealed(|| m.save_config_scalars_only(&next).map_err(anyhow::Error::from))?;
+                Ok(Some((next, ())))
+            })
+            .await?;
+        if removed.is_none() {
             return Ok(ServerMsg::Refused { id, refusal: Refusal::NotFound });
         }
-        self.save_config_scalars_checked(&mgr, next).await?;
         Ok(ServerMsg::Sandbox { id, reply: Reply::State(Box::new(self.sandbox_snapshot())) })
+    }
+
+    pub(super) async fn run_config_tx<T: Send + 'static>(
+        &self,
+        mgr: &Arc<SandboxManager>,
+        f: impl FnOnce(&Arc<Daemon>, &Arc<SandboxManager>, SandboxConfig) -> Result<Option<(SandboxConfig, T)>>
+        + Send
+        + 'static,
+    ) -> Result<Option<T>> {
+        let cfg_guard = self.sandbox.config_lock.clone().lock_owned().await;
+        let (m, me) = (mgr.clone(), self.me.clone());
+        let out = tokio::task::spawn_blocking(move || {
+            let _guard = cfg_guard;
+            let d = ensure_unsealed_daemon(&me)?;
+            let existing =
+                d.sandbox.commit_disk_if_unsealed(|| m.load_config_for_mutation().map_err(anyhow::Error::from))?;
+            let Some((saved, val)) = f(&d, &m, existing)? else {
+                return Ok::<_, anyhow::Error>(None);
+            };
+            d.commit_saved_config(saved);
+            d.sandbox.tell();
+            Ok(Some(val))
+        })
+        .await??;
+        if out.is_some() {
+            self.refresh_sandbox_from(mgr).await;
+            self.sandbox.tell();
+        }
+        Ok(out)
     }
 
     pub(super) async fn load_latest_config_for_mutation(&self, mgr: &Arc<SandboxManager>) -> Result<SandboxConfig> {
@@ -104,23 +129,6 @@ impl Daemon {
         let m = mgr.clone();
         let me = self.me.clone();
         let saved = tokio::task::spawn_blocking(move || validate_and_commit_config(&me, &m, next)).await??;
-        self.finish_saved_config(mgr, saved).await;
-        Ok(())
-    }
-
-    pub(super) async fn save_config_scalars_checked(
-        &self,
-        mgr: &Arc<SandboxManager>,
-        next: SandboxConfig,
-    ) -> Result<()> {
-        let m = mgr.clone();
-        let me = self.me.clone();
-        let saved = tokio::task::spawn_blocking(move || -> Result<SandboxConfig> {
-            let d = ensure_unsealed_daemon(&me)?;
-            d.sandbox.commit_disk_if_unsealed(|| m.save_config_scalars_only(&next).map_err(anyhow::Error::from))?;
-            Ok(next)
-        })
-        .await??;
         self.finish_saved_config(mgr, saved).await;
         Ok(())
     }
@@ -190,12 +198,9 @@ impl Daemon {
                 s.mount_probe_needs_rerun = true;
                 return;
             }
-            s.mount_probe_in_flight = true;
-            s.mount_probe_needs_rerun = false;
+            (s.mount_probe_in_flight, s.mount_probe_needs_rerun) = (true, false);
         }
-        tokio::spawn(async move {
-            me.run_coalesced_mount_probe(mgr).await;
-        });
+        tokio::spawn(async move { me.run_coalesced_mount_probe(mgr).await });
     }
 
     async fn run_coalesced_mount_probe(&self, mgr: Arc<SandboxManager>) {
@@ -274,57 +279,48 @@ impl Daemon {
         (changed, rerun)
     }
     pub(super) async fn patch_sandbox_enabled(&self, mgr: &Arc<SandboxManager>, enabled: bool) -> Result<()> {
-        let _cfg_guard = self.sandbox.config_lock.lock().await;
-        let mut next = self.load_latest_config_for_mutation(mgr).await?;
-        if next.enabled == enabled {
-            return Ok(());
-        }
-        next.enabled = enabled;
-        // Toggle only `enabled` without revalidating unrelated mount paths that
-        // may have changed while the VM was starting or stopping.
-        self.save_config_scalars_checked(mgr, next).await
+        self.run_config_tx(mgr, move |d, m, mut next| {
+            if next.enabled == enabled {
+                return Ok(None);
+            }
+            next.enabled = enabled;
+            // Toggle only `enabled` without revalidating unrelated mount paths that
+            // may have changed while the VM was starting or stopping.
+            d.sandbox.commit_disk_if_unsealed(|| m.save_config_scalars_only(&next).map_err(anyhow::Error::from))?;
+            Ok(Some((next, ())))
+        })
+        .await?;
+        Ok(())
     }
 }
 
 fn ensure_unsealed_daemon(me: &Weak<Daemon>) -> Result<Arc<Daemon>> {
-    let Some(d) = me.upgrade() else {
-        return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
-    };
-    if d.sandbox.is_sealed() {
-        return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
+    match me.upgrade() {
+        Some(d) if !d.sandbox.is_sealed() => Ok(d),
+        _ => Err(anyhow::anyhow!("the daemon is restarting; try again in a moment")),
     }
-    Ok(d)
 }
 
 fn commit_saved_sandbox_config(
-    me: &Weak<Daemon>,
+    d: &Arc<Daemon>,
     mgr: &Arc<SandboxManager>,
     mut next: SandboxConfig,
     prev_mounts: Vec<yori_sandbox::MountSpec>,
 ) -> Result<SandboxConfig> {
-    let d = ensure_unsealed_daemon(me)?;
     let mounts_added = next.mounts.iter().any(|mnt| {
         !prev_mounts.iter().any(|prev| prev.host_path == mnt.host_path && prev.guest_name == mnt.guest_name)
     });
     if mounts_added {
-        ensure_no_reset_in_progress(mgr)?;
+        ensure_generation_for_mount(mgr, None)?;
     }
     next.pin_mounts_against(&prev_mounts, mgr.paths())?;
     d.sandbox.commit_disk_if_unsealed(|| {
         if mounts_added {
-            ensure_no_reset_in_progress(mgr)?;
+            ensure_generation_for_mount(mgr, None)?;
         }
         mgr.save_config_scalars_only(&next).map_err(anyhow::Error::from)
     })?;
     Ok(next)
-}
-
-fn ensure_no_reset_in_progress(mgr: &SandboxManager) -> Result<()> {
-    let active = mgr.inspect_active_state()?;
-    if matches!(active.intent, Some(yori_sandbox::LifecycleIntent::Resetting { .. })) {
-        anyhow::bail!("sandbox reset is in progress; wait for reset to finish before mounting");
-    }
-    Ok(())
 }
 
 fn ensure_generation_for_mount(mgr: &SandboxManager, expected: Option<u64>) -> Result<()> {

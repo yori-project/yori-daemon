@@ -2052,3 +2052,63 @@ async fn blocked_sandbox_members_are_excluded_from_session_sharing_at_startup() 
     assert_eq!(daemon.identity.effective_sessions_with_members(), Some(std::collections::BTreeSet::new()));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn cancelled_config_mutation_keeps_config_lock_until_blocking_work_finishes() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-cancel-cfg-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let mgr = daemon.sandbox_manager().unwrap();
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(std::sync::Barrier::new(2));
+    let (e2, r2) = (entered.clone(), release.clone());
+    let d_bg = daemon.clone();
+    let m_bg = mgr.clone();
+    let task = tokio::spawn(async move {
+        let _ = d_bg
+            .run_config_tx(&m_bg, move |d, m, mut existing| {
+                e2.notify_one();
+                r2.wait();
+                existing.network = yori_sandbox::NetworkMode::Full;
+                d.sandbox
+                    .commit_disk_if_unsealed(|| m.save_config_scalars_only(&existing).map_err(anyhow::Error::from))?;
+                Ok(Some((existing, ())))
+            })
+            .await;
+    });
+    entered.notified().await;
+    task.abort();
+    let _ = task.await;
+    // Even after the async RPC future is aborted, config_lock MUST stay held until the blocking write finishes.
+    assert!(
+        daemon.sandbox.config_lock.try_lock().is_err(),
+        "config_lock must remain held by the in-flight blocking closure after request cancellation"
+    );
+    let d_patch = daemon.clone();
+    let patch_task = tokio::spawn(async move {
+        d_patch
+            .handle_patch_config(
+                1,
+                yori_proto::sandbox::ConfigPatch {
+                    network: Some(yori_proto::sandbox::NetworkMode::Offline),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap()
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    assert!(!patch_task.is_finished(), "concurrent patch must wait for cancelled blocking tx to finish");
+    release.wait();
+    patch_task.await.unwrap();
+    let (loaded, _) = mgr.load_config();
+    assert_eq!(
+        loaded.network,
+        yori_sandbox::NetworkMode::Offline,
+        "newer Offline patch must run strictly after cancelled Full mutation and never be reverted"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

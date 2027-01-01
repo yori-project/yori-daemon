@@ -1421,6 +1421,36 @@ class StagedArchiveCloneTests(unittest.TestCase):
             ).stdout.splitlines()
             self.assertGreaterEqual(len(got), 121, f"expected all 120+ branches preserved, got {len(got)}")
 
+    def test_staged_clone_cache_and_archive_stay_private_0700_0600(self):
+        init_mod = load_init_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_dir = os.path.join(tmp, "clone-cache")
+            orig_cache = init_mod.vsock.CLONE_CACHE_DIR
+            init_mod.vsock.CLONE_CACHE_DIR = cache_dir
+            try:
+                class FakeSock:
+                    def settimeout(self, _t): pass
+                    def recv(self, _n): return b""
+                tmp_path, _ = init_mod.vsock.stream_to_disk(FakeSock(), b"secret-archive", 14, False)
+                self.assertEqual(os.stat(cache_dir).st_mode & 0o777, 0o700)
+                self.assertEqual(os.stat(tmp_path).st_mode & 0o777, 0o600)
+                # handle_clone_project must keep staged archive 0600 (never 0644).
+                os.chmod(tmp_path, 0o644)
+                rt = init_mod.vsock.ControlRuntime(
+                    shutdown_event=init_mod.threading.Event(),
+                    yori_user=init_mod.pwd.getpwuid(os.getuid()).pw_name,
+                    run_as_yori=lambda *_a, **_kw: None,
+                    log=lambda _m: None,
+                )
+                seen_mode = []
+                def fake_git(path, _dest, _run, opts=None):
+                    seen_mode.append(os.stat(path).st_mode & 0o777)
+                    return {"ok": True}
+                init_mod.vsock.handle_clone_project({"project_name": "proj", "is_git": True}, tmp_path, rt, fake_git)
+                self.assertEqual(seen_mode, [0o600])
+            finally:
+                init_mod.vsock.CLONE_CACHE_DIR = orig_cache
+
 
 if __name__ == "__main__":
     unittest.main()

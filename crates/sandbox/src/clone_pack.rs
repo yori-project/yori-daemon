@@ -2,17 +2,18 @@
 //! TOCTOU directory-fd pinning, inherited-Git-env isolation, streaming size
 //! bounds, timeout, and cancellation enforcement.
 
+use crate::clone_fs::verify_bundle_head;
 #[cfg(all(test, unix))]
 use crate::clone_git::INHERITED_GIT_ENV;
 use crate::clone_git::{
     CLONE_STAGING_MARKER, CLONE_STAGING_MARKER_CONTENT, IsolatedGitDir, configure_isolated_git_cmd,
 };
 use crate::clone_stream::{
-    StreamBounds, scan_command_stdout_bounded, scan_for_hidden_index_flags, stream_command_bounded,
+    StreamBounds, resolve_head_oid, scan_command_stdout_bounded, scan_for_gitlink_mode, scan_for_hidden_index_flags,
+    scan_for_replace_refs, stream_command_bounded,
 };
 use crate::provider::SandboxError;
 use std::fs;
-use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -287,8 +288,15 @@ pub(crate) fn package_host_project(
     let deadline = Instant::now() + timeout;
     if git_layout == GitLayout::Directory {
         let isolated = IsolatedGitDir::prepare(source_dir, staging_dir, &stamp)?;
-        reject_gitlinks(source_dir, host_folder, &isolated, deadline, cancelled)?;
+        let validated_head =
+            resolve_head_oid(source_dir, isolated.path(), StreamBounds::for_deadline(0, deadline, cancelled.clone())?)?;
+        reject_gitlinks(source_dir, host_folder, &isolated, &validated_head, (deadline, cancelled))?;
         reject_dirty_git_worktree(source_dir, host_folder, &isolated, deadline, cancelled)?;
+        if resolve_head_oid(source_dir, isolated.path(), StreamBounds::for_deadline(0, deadline, cancelled.clone())?)?
+            != validated_head
+        {
+            return Err(SandboxError::Config("repository HEAD changed during cloning; retry once Git finishes".into()));
+        }
         isolated.verify_unchanged(source_dir)?;
         let bundle = staging_dir.join(format!(".yori-clone-{stamp}.bundle"));
         let mut cmd = Command::new("git");
@@ -303,7 +311,9 @@ pub(crate) fn package_host_project(
                 host_folder.display()
             )),
         })?;
-        if let Err(err) = isolated.verify_unchanged(source_dir) {
+        if let Err(err) = verify_bundle_head(&bundle, &validated_head, isolated.head_ref())
+            .and_then(|()| isolated.verify_unchanged(source_dir))
+        {
             let _ = fs::remove_file(&bundle);
             return Err(err);
         }
@@ -320,12 +330,13 @@ fn reject_gitlinks(
     source_dir: &fs::File,
     host_folder: &Path,
     isolated: &IsolatedGitDir,
-    deadline: Instant,
-    cancelled: &Arc<AtomicBool>,
+    head_oid: &str,
+    limit: (Instant, &Arc<AtomicBool>),
 ) -> Result<(), SandboxError> {
     type GitScanFn = fn(&mut std::process::ChildStdout, &Path) -> Result<(), SandboxError>;
+    let ls_tree = ["ls-tree", "-r", "-z", head_oid];
     let checks: &[(&[&str], GitScanFn)] = &[
-        (&["ls-tree", "-r", "-z", "HEAD"], scan_for_gitlink_mode),
+        (&ls_tree, scan_for_gitlink_mode),
         (&["ls-files", "--stage", "-z"], scan_for_gitlink_mode),
         (&["ls-files", "-v", "-z"], scan_for_hidden_index_flags),
         (&["for-each-ref", "--count=1", "refs/replace"], scan_for_replace_refs),
@@ -334,32 +345,8 @@ fn reject_gitlinks(
         let mut cmd = Command::new("git");
         configure_isolated_git_cmd(&mut cmd, isolated.path());
         cmd.args(args);
-        let bounds = StreamBounds::for_deadline(0, deadline, cancelled.clone())?;
+        let bounds = StreamBounds::for_deadline(0, limit.0, limit.1.clone())?;
         scan_command_stdout_bounded(&mut cmd, Some(source_dir), bounds, |stdout, _| scanner(stdout, host_folder))?;
-    }
-    Ok(())
-}
-fn scan_for_gitlink_mode(stdout: &mut std::process::ChildStdout, host_folder: &Path) -> Result<(), SandboxError> {
-    let mut reader = BufReader::new(stdout);
-    let mut entry = Vec::new();
-    while reader.read_until(0, &mut entry).map_err(|e| SandboxError::Io(format!("read git tree: {e}")))? > 0 {
-        if entry.starts_with(b"160000 ") {
-            return Err(SandboxError::Config(format!(
-                "repository '{}' contains an embedded Git repository (gitlink) that git bundle cannot clone; mount the folder instead",
-                host_folder.display()
-            )));
-        }
-        entry.clear();
-    }
-    Ok(())
-}
-fn scan_for_replace_refs(stdout: &mut std::process::ChildStdout, host_folder: &Path) -> Result<(), SandboxError> {
-    let mut byte = [0u8; 1];
-    if stdout.read(&mut byte).map_err(|e| SandboxError::Io(format!("read git replace refs: {e}")))? > 0 {
-        return Err(SandboxError::Config(format!(
-            "repository '{}' uses Git replacement refs (refs/replace) that git bundle cannot clone safely; mount the folder instead",
-            host_folder.display()
-        )));
     }
     Ok(())
 }

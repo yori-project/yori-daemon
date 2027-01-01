@@ -392,7 +392,8 @@ def handle_clone_project(header: dict, tmp_path: str, runtime, git_clone: Callab
         return {"ok": False, "error": "invalid project name"}
     pw = pwd.getpwnam(runtime.yori_user)
     dest = os.path.join(pw.pw_dir, "projects", name)
-    os.chmod(tmp_path, 0o644)
+    os.chmod(tmp_path, 0o600)
+    if os.geteuid() == 0: os.chown(tmp_path, pw.pw_uid, pw.pw_gid)
     opts = CloneOptions(pw=pw, deadline=time.monotonic() + CLONE_DEADLINE_SECS, head_ref=header.get("git_head_ref"))
     if not is_git:
         return _unpack_project_archive(tmp_path, dest, runtime.run_as_yori, opts=opts)

@@ -300,3 +300,63 @@ pub(crate) fn scan_for_hidden_index_flags(
         }
     }
 }
+
+pub(crate) fn scan_for_gitlink_mode(
+    stdout: &mut std::process::ChildStdout,
+    host_folder: &Path,
+) -> Result<(), SandboxError> {
+    let mut reader = std::io::BufReader::new(stdout);
+    let mut entry = Vec::new();
+    while std::io::BufRead::read_until(&mut reader, 0, &mut entry)
+        .map_err(|e| SandboxError::Io(format!("read git tree: {e}")))?
+        > 0
+    {
+        if entry.starts_with(b"160000 ") {
+            return Err(SandboxError::Config(format!(
+                "repository '{}' contains an embedded Git repository (gitlink) that git bundle cannot clone; mount the folder instead",
+                host_folder.display()
+            )));
+        }
+        entry.clear();
+    }
+    Ok(())
+}
+
+pub(crate) fn scan_for_replace_refs(
+    stdout: &mut std::process::ChildStdout,
+    host_folder: &Path,
+) -> Result<(), SandboxError> {
+    if std::io::Read::read(stdout, &mut [0u8; 1])
+        .map_err(|e| SandboxError::Io(format!("read git replace refs: {e}")))?
+        > 0
+    {
+        return Err(SandboxError::Config(format!(
+            "repository '{}' uses Git replacement refs (refs/replace) that git bundle cannot clone safely; mount the folder instead",
+            host_folder.display()
+        )));
+    }
+    Ok(())
+}
+
+/// Resolve `HEAD^{commit}` against the isolated `GIT_DIR` and validate its hex OID.
+pub(crate) fn resolve_head_oid(
+    source_dir: &fs::File,
+    git_dir: &Path,
+    bounds: StreamBounds,
+) -> Result<String, SandboxError> {
+    let mut cmd = Command::new("git");
+    crate::clone_git::configure_isolated_git_cmd(&mut cmd, git_dir);
+    cmd.args(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+    let mut raw = Vec::new();
+    scan_command_stdout_bounded(&mut cmd, Some(source_dir), bounds, |stdout, _| {
+        use std::io::Read;
+        stdout.take(128).read_to_end(&mut raw).map_err(|e| SandboxError::Io(format!("read git HEAD oid: {e}")))?;
+        Ok(())
+    })?;
+    let oid = String::from_utf8_lossy(&raw).trim().to_ascii_lowercase();
+    if matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(oid)
+    } else {
+        Err(SandboxError::Config("repository has no valid HEAD commit to clone".into()))
+    }
+}
