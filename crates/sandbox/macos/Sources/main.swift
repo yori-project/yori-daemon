@@ -337,9 +337,9 @@ struct YoriVmMain {
         var swappedFailed = false
         do { try VmRunner.reverifyPinnedMounts([pinned]) } catch { swappedFailed = true }
         check(swappedFailed, "reverifyPinnedMounts must reject a different directory created at the same path")
-
         runIpv4FragmentSelfTests()
         runVmStateSelfTests()
+        UdpNat.runSelfTest(check)
         print("yori-vm self-test: ok")
     }
 

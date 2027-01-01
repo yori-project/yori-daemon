@@ -402,3 +402,92 @@ async fn all_generations_reset_sweeps_older_orphan_and_rejects_mismatched_scope_
     assert!(daemon.duplicate_or_busy_action(4, OperationKind::Stop, Scope::for_generation(Some(1))).is_err());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn refresh_sandbox_snapshot_retries_when_lifecycle_rev_advances_mid_refresh() {
+    struct BumpOnceProvider {
+        daemon: Arc<Daemon>,
+        bumped: std::sync::atomic::AtomicBool,
+        calls: Arc<std::sync::atomic::AtomicUsize>,
+        ep: yori_sandbox::SandboxEndpoint,
+    }
+    impl yori_sandbox::SandboxProvider for BumpOnceProvider {
+        fn recipe(&self) -> yori_sandbox::RecipeKind {
+            yori_sandbox::RecipeKind::MacOsVirtualization
+        }
+        fn is_supported(&self) -> bool {
+            true
+        }
+        fn status(&self) -> yori_sandbox::SandboxStatus {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if !self.bumped.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                self.daemon.sandbox.state.lock().unwrap().lifecycle_rev += 1;
+            }
+            yori_sandbox::SandboxStatus::running(self.ep.clone(), true)
+        }
+        fn start(
+            &self,
+            _: &yori_sandbox::SandboxConfig,
+            _: &yori_sandbox::HostIdentity,
+        ) -> Result<yori_sandbox::SandboxStatus, yori_sandbox::SandboxError> {
+            unreachable!()
+        }
+        fn stop(&self) -> Result<yori_sandbox::SandboxStatus, yori_sandbox::SandboxError> {
+            Ok(yori_sandbox::SandboxStatus::off())
+        }
+        fn reset(&self) -> Result<yori_sandbox::SandboxStatus, yori_sandbox::SandboxError> {
+            unreachable!()
+        }
+        fn repair_base_image(&self) -> Result<yori_sandbox::SandboxStatus, yori_sandbox::SandboxError> {
+            unreachable!()
+        }
+        fn clone_project(
+            &self,
+            _: &std::path::Path,
+            _: &str,
+            _: &yori_sandbox::CloneTarget,
+        ) -> Result<yori_sandbox::CloneOutcome, yori_sandbox::SandboxError> {
+            unreachable!()
+        }
+    }
+
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-refresh-retry-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let sb_key = DeviceKey::generate().unwrap().public();
+    let ep = yori_sandbox::SandboxEndpoint {
+        public_key: sb_key.to_string(),
+        fingerprint: sb_key.fingerprint().hex(),
+        udp_addr: "127.0.0.1:41234".into(),
+        network: Some(yori_sandbox::NetworkMode::Offline),
+        pid: 42,
+        effective_cpus: Some(4),
+        effective_memory_mib: Some(4096),
+        target_memory_mib: Some(4096),
+        effective_mounts: Some(Vec::new()),
+        effective_rosetta: Some(false),
+        rosetta_warning: None,
+        network_warning: None,
+    };
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let paths = yori_sandbox::SandboxPaths::for_daemon(root.clone(), None, None, None, None);
+    let mgr = Arc::new(yori_sandbox::SandboxManager::with_provider(
+        paths,
+        Box::new(BumpOnceProvider {
+            daemon: daemon.clone(),
+            bumped: std::sync::atomic::AtomicBool::new(false),
+            calls: calls.clone(),
+            ep,
+        }),
+    ));
+    let _ = daemon.refresh_sandbox_snapshot(&mgr).await;
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2, "invalidated refresh must retry");
+    let s = daemon.sandbox.state.lock().unwrap();
+    assert!(s.live.restart_needed, "retried refresh must apply authoritative restart_needed");
+    assert!(s.live_policy.is_some(), "retried refresh must apply authoritative live_policy");
+    drop(s);
+    let _ = std::fs::remove_dir_all(&root);
+}

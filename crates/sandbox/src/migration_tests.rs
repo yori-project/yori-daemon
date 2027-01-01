@@ -507,5 +507,23 @@ fn repaired_pending_legacy_config_is_shown_by_load_config_fast_before_start() {
     assert_eq!(omit_net_cfg.resource_mode, crate::resources::ResourceMode::Manual);
     let mutated = mgr.load_config_for_mutation().unwrap();
     assert_eq!(mutated, omit_net_cfg);
+
+    // Malformed legacy sandbox.toml with NO existing disk must still fail closed to Offline
+    // without emitting the disk-specific missing-config diagnostic.
+    let no_disk_root = root.join("no-disk");
+    let no_disk_cfg_home = no_disk_root.join("cfg");
+    fs::create_dir_all(&no_disk_cfg_home).unwrap();
+    fs::write(no_disk_cfg_home.join("sandbox.toml"), "cpus = [broken\n").unwrap();
+    let no_disk_paths = SandboxPaths::for_daemon(
+        no_disk_root.join("yori"),
+        None,
+        Some(no_disk_cfg_home),
+        Some(no_disk_root.clone()),
+        None,
+    );
+    let (no_disk_cfg, no_disk_problems) = crate::SandboxManager::for_host(no_disk_paths).load_config_fast();
+    assert_eq!(no_disk_cfg.network, crate::config::NetworkMode::Offline);
+    assert_eq!(no_disk_problems.len(), 1, "unexpected problems: {no_disk_problems:?}");
+    assert!(no_disk_problems[0].contains("could not be imported"));
     let _ = fs::remove_dir_all(&root);
 }

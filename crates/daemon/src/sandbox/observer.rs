@@ -1,14 +1,9 @@
-//! Live sandbox state refresh, watcher streaming, and background supervisor
-//! crash observation while watchers are attached.
+//! Live sandbox state refresh, watcher streaming, and supervisor observation.
 
 use super::SandboxRuntime;
-use crate::Daemon;
-use crate::conn::Conn;
-use crate::task_guard::TaskGuard;
-use std::sync::Arc;
-use std::time::Duration;
-use yori_proto::ServerMsg;
-use yori_proto::sandbox::Reply;
+use crate::{Daemon, conn::Conn, task_guard::TaskGuard};
+use std::{sync::Arc, time::Duration};
+use yori_proto::{ServerMsg, sandbox::Reply};
 use yori_sandbox::{
     ActiveState, IdentityLoad, LifecycleIntent, SandboxConfig, SandboxEndpoint, SandboxLivePolicy, SandboxManager,
     SandboxPhase, SandboxStatus,
@@ -16,6 +11,13 @@ use yori_sandbox::{
 
 const SUPERVISOR_WATCH_INTERVAL: Duration = Duration::from_secs(3);
 const INACTIVE_WATCH_POLL_STRIDE: u64 = 3;
+const MAX_REFRESH_ATTEMPTS: usize = 4;
+
+enum RefreshApply {
+    Applied(Option<(u64, SandboxEndpoint)>),
+    Invalidated,
+    Superseded,
+}
 
 impl Daemon {
     pub(super) fn watch_sandbox(&self, conn: &Conn) {
@@ -124,13 +126,34 @@ impl Daemon {
     pub(super) async fn refresh_sandbox_snapshot(&self, mgr: &Arc<SandboxManager>) -> Option<(u64, SandboxEndpoint)> {
         self.clear_resolved_host_grant_conflict();
         self.clear_resolved_host_key_error();
+        for _ in 0..MAX_REFRESH_ATTEMPTS {
+            if self.sandbox.is_sealed() {
+                return None;
+            }
+            let loaded = self.load_sandbox_snapshot(mgr).await?;
+            let (current_host_key, trust_matches_key) = self.refresh_trust_context();
+            let has_mounts = !loaded.config.mounts.is_empty();
+            let adopt = match self.apply_refreshed_state_outcome(loaded, current_host_key, trust_matches_key) {
+                RefreshApply::Invalidated => continue,
+                RefreshApply::Applied(adopt) => adopt,
+                RefreshApply::Superseded => None,
+            };
+            if has_mounts {
+                self.probe_mount_diagnostics_bounded(mgr.clone()).await;
+            }
+            return adopt;
+        }
+        None
+    }
+
+    async fn load_sandbox_snapshot(&self, mgr: &Arc<SandboxManager>) -> Option<LoadedSandboxState> {
         let (config_rev, lifecycle_rev, refresh_seq) = {
             let mut s = self.sandbox.state.lock().unwrap();
             s.refresh_seq += 1;
             (s.config_rev, s.lifecycle_rev, s.refresh_seq)
         };
         let m = mgr.clone();
-        let loaded = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             let (active, recovery_err) = match m.inspect_active_state() {
                 Ok(a) => (a, None),
                 Err(yori_sandbox::SandboxError::RecoveryRequired(why)) => (ActiveState::default(), Some(why)),
@@ -156,36 +179,47 @@ impl Daemon {
                 identity,
             }
         })
-        .await;
-        let Ok(loaded) = loaded else { return None };
-        let auth_check = self.sandbox.state.lock().unwrap().authenticated.clone();
-        let current_host_key = self.identity.device_key().ok().map(|k| k.public());
-        let trust_matches_key = auth_check
+        .await
+        .ok()
+    }
+
+    fn refresh_trust_context(&self) -> (Option<yori_net::PublicKey>, Option<yori_net::PublicKey>) {
+        let auth = self.sandbox.state.lock().unwrap().authenticated.clone();
+        let host = self.identity.device_key().ok().map(|k| k.public());
+        let matched = auth
             .filter(|a| {
-                current_host_key == Some(a.host_key)
+                host == Some(a.host_key)
                     && self.store(|t| t.machine(&a.public_key).is_some_and(|m| m.is_sandbox)).unwrap_or(false)
             })
             .map(|a| a.public_key);
-        let has_mounts = !loaded.config.mounts.is_empty();
-        let adopt = self.apply_refreshed_state(loaded, current_host_key, trust_matches_key);
-        if has_mounts {
-            self.probe_mount_diagnostics_bounded(mgr.clone()).await;
-        }
-        adopt
+        (host, matched)
     }
 
+    #[cfg(test)]
     pub(super) fn apply_refreshed_state(
+        &self,
+        loaded: LoadedSandboxState,
+        host_key: Option<yori_net::PublicKey>,
+        trust_key: Option<yori_net::PublicKey>,
+    ) -> Option<(u64, SandboxEndpoint)> {
+        match self.apply_refreshed_state_outcome(loaded, host_key, trust_key) {
+            RefreshApply::Applied(adopt) => adopt,
+            RefreshApply::Invalidated | RefreshApply::Superseded => None,
+        }
+    }
+
+    fn apply_refreshed_state_outcome(
         &self,
         mut loaded: LoadedSandboxState,
         current_host_key: Option<yori_net::PublicKey>,
         trust_matches_key: Option<yori_net::PublicKey>,
-    ) -> Option<(u64, SandboxEndpoint)> {
+    ) -> RefreshApply {
         let mut s = self.sandbox.state.lock().unwrap();
-        if s.config_rev != loaded.config_rev
-            || s.lifecycle_rev != loaded.lifecycle_rev
-            || loaded.refresh_seq < s.applied_refresh_seq
-        {
-            return None;
+        if s.config_rev != loaded.config_rev || s.lifecycle_rev != loaded.lifecycle_rev {
+            return RefreshApply::Invalidated;
+        }
+        if loaded.refresh_seq < s.applied_refresh_seq {
+            return RefreshApply::Superseded;
         }
         s.applied_refresh_seq = loaded.refresh_seq;
         if s.mount_problems_mounts != loaded.config.mounts {
@@ -195,12 +229,11 @@ impl Daemon {
         (s.config, s.problems) = (loaded.config, loaded.problems);
         let active_gen = loaded.active.active_generation.unwrap_or(1);
         merge_refreshed_active(&mut s, loaded.active);
-
-        let trust_matches = s
+        if !s
             .authenticated
             .as_ref()
-            .is_some_and(|a| current_host_key == Some(a.host_key) && trust_matches_key == Some(a.public_key));
-        if !trust_matches {
+            .is_some_and(|a| current_host_key == Some(a.host_key) && trust_matches_key == Some(a.public_key))
+        {
             s.authenticated = None;
         }
         let adopt = reconcile_live_phase(&mut s, &mut loaded.live, active_gen);
@@ -219,7 +252,7 @@ impl Daemon {
             .or_else(|| loaded.live.live_policy.clone())
             .or_else(|| loaded.live.endpoint.as_ref().map(SandboxLivePolicy::from_endpoint));
         s.live = loaded.live;
-        adopt
+        RefreshApply::Applied(adopt)
     }
 }
 

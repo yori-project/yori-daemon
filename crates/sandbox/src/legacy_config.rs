@@ -34,9 +34,9 @@ pub(crate) fn load_effective_config_readonly(
         return match pending {
             Ok(cfg) => (cfg, Vec::new()),
             Err(legacy_err) => {
-                let (mut cfg, mut problems) = (SandboxConfig::default(), vec![legacy_err]);
+                let cfg = SandboxConfig { network: NetworkMode::Offline, ..SandboxConfig::default() };
+                let mut problems = vec![legacy_err];
                 if has_disk_or_unknown {
-                    cfg.network = NetworkMode::Offline;
                     problems
                         .push("sandbox config.toml is missing for an existing disk; failing closed to offline".into());
                 }
