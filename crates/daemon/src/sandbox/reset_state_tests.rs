@@ -83,6 +83,7 @@ async fn fenced_reset_reservation_persists_narrow_scope_before_crash_recovery() 
             sweep_identities: Default::default(),
             orphan_only: false,
             sweep_legacy: None,
+            active_disk_verified: false,
         }),
         ..Default::default()
     };
@@ -225,6 +226,7 @@ fn conflicting_orphan_intent_alongside_active_generation_is_rejected() {
             sweep_identities: Default::default(),
             orphan_only: true,
             sweep_legacy: None,
+            active_disk_verified: false,
         }),
         ..Default::default()
     };

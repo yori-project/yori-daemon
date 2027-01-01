@@ -17,6 +17,7 @@ mod reset_legacy;
 mod reset_state;
 #[cfg(test)]
 mod reset_state_tests;
+mod restart;
 #[cfg(test)]
 mod restart_tests;
 #[cfg(test)]
@@ -156,16 +157,12 @@ impl Sandbox {
 
     /// Fence all durable sandbox mutations and late worker commits during handover or shutdown.
     pub(crate) fn seal(&self) {
-        let _commit = self.disk_commit_lock.lock().unwrap();
-        let mgr = {
-            let mut s = self.state.lock().unwrap();
-            s.sealed = true;
-            s.manager.clone()
-        };
-        drop(_commit);
-        if let Some(m) = mgr {
+        if let Some(m) = self.state.lock().unwrap().manager.clone() {
             m.cancel_in_flight();
         }
+        let _commit = self.disk_commit_lock.lock().unwrap();
+        self.state.lock().unwrap().sealed = true;
+        drop(_commit);
         self.observer.lock().unwrap().1 = None;
     }
 

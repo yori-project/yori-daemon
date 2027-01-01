@@ -62,7 +62,7 @@ impl Daemon {
         scope: ActionScope,
     ) {
         let result = match kind {
-            OperationKind::Start => self.do_sandbox_start_with_image(None).await,
+            OperationKind::Start => self.do_sandbox_start_with_guard(None, None).await,
             OperationKind::Stop => self.do_sandbox_stop().await,
             OperationKind::Restart => self.do_sandbox_restart().await,
             OperationKind::ResetDisk => self.do_sandbox_reset(op_id, scope).await,
@@ -75,14 +75,23 @@ impl Daemon {
         self.finish_sandbox_operation(OperationOutcome { id: op_id, action: kind, ok, error }).await;
     }
 
-    async fn do_sandbox_start_with_image(&self, preverified: Option<BaseImageLayout>) -> Result<()> {
+    pub(super) async fn do_sandbox_start_with_guard(
+        &self,
+        preverified: Option<BaseImageLayout>,
+        cfg_guard: Option<tokio::sync::OwnedMutexGuard<()>>,
+    ) -> Result<()> {
         self.ensure_sandbox_unsealed()?;
         let mgr = self.sandbox_manager()?;
         if !mgr.is_supported() {
             bail!("sandbox is not supported on this host");
         }
-        let preverified_image = self.resolve_start_image(&mgr, preverified).await?;
-        let cfg_guard = self.sandbox.config_lock.clone().lock_owned().await;
+        let (preverified_image, cfg_guard) = match cfg_guard {
+            Some(g) => (preverified, g),
+            None => {
+                let img = self.resolve_start_image(&mgr, preverified).await?;
+                (img, self.sandbox.config_lock.clone().lock_owned().await)
+            }
+        };
         let cfg = self.load_and_persist_start_config(&mgr).await?;
         let (expected_existing, host_key, host) = self.prepare_start_inputs(&mgr).await?;
         self.set_sandbox_progress(SandboxProgress::with_stage(ProgressStage::Booting, "Starting sandbox…"));
@@ -128,13 +137,20 @@ impl Daemon {
         Ok(cfg)
     }
 
-    async fn preflight_before_image_download(&self, mgr: &Arc<SandboxManager>) -> Result<SandboxConfig> {
-        let _cfg_guard = self.sandbox.config_lock.lock().await;
+    pub(super) async fn preflight_and_lock_config(
+        &self,
+        mgr: &Arc<SandboxManager>,
+    ) -> Result<(SandboxConfig, tokio::sync::OwnedMutexGuard<()>)> {
+        let cfg_guard = self.sandbox.config_lock.clone().lock_owned().await;
         let cfg = self.load_latest_config_for_mutation(mgr).await?;
         let _ = self.prepare_start_inputs(mgr).await?;
         let (m, check_cfg) = (mgr.clone(), cfg.clone());
         tokio::task::spawn_blocking(move || m.preflight_start(&check_cfg).map_err(anyhow::Error::from)).await??;
-        Ok(cfg)
+        Ok((cfg, cfg_guard))
+    }
+
+    pub(super) async fn preflight_before_image_download(&self, mgr: &Arc<SandboxManager>) -> Result<SandboxConfig> {
+        Ok(self.preflight_and_lock_config(mgr).await?.0)
     }
 
     async fn verify_and_enroll_started(
@@ -210,7 +226,7 @@ impl Daemon {
         Ok((expected_existing, host_key, host))
     }
 
-    async fn ensure_base_image_blocking(
+    pub(super) async fn ensure_base_image_blocking(
         &self,
         mgr: Arc<SandboxManager>,
         cfg: SandboxConfig,
@@ -255,12 +271,7 @@ impl Daemon {
         .await?
     }
 
-    async fn do_sandbox_stop(&self) -> Result<()> {
-        self.ensure_sandbox_unsealed()?;
-        let mgr = self.sandbox_manager()?;
-        if !mgr.is_supported() {
-            bail!("sandbox is not supported on this host");
-        }
+    pub(super) async fn stop_sandbox_vm(&self, mgr: &Arc<SandboxManager>) -> Result<()> {
         self.set_sandbox_progress(SandboxProgress::with_stage(ProgressStage::Stopping, "Stopping sandbox…"));
         let stop_mgr = mgr.clone();
         let stopped = tokio::task::spawn_blocking(move || stop_mgr.stop()).await??;
@@ -271,64 +282,20 @@ impl Daemon {
             s.lifecycle_rev += 1;
         }
         self.sandbox.tell();
-        if let Err(err) = self.patch_sandbox_enabled(&mgr, false).await {
-            bail!("sandbox stopped, but saving enabled=false failed: {err:#}");
-        }
         Ok(())
     }
 
-    pub(super) async fn do_sandbox_restart(&self) -> Result<()> {
+    async fn do_sandbox_stop(&self) -> Result<()> {
         self.ensure_sandbox_unsealed()?;
         let mgr = self.sandbox_manager()?;
         if !mgr.is_supported() {
             bail!("sandbox is not supported on this host");
         }
-        let preverified = self.prepare_restart_image(&mgr).await?;
-        self.do_sandbox_stop().await?;
-        self.do_sandbox_start_with_image(preverified).await
-    }
-
-    async fn prepare_restart_image(&self, mgr: &Arc<SandboxManager>) -> Result<Option<BaseImageLayout>> {
-        let cfg = self.preflight_before_image_download(mgr).await?;
-        let img = self.ensure_restart_image(mgr, cfg).await?;
-        let latest = self.preflight_before_image_download(mgr).await?;
-        if latest.resource_mode == yori_sandbox::ResourceMode::Auto
-            && img.as_ref().is_some_and(|b| !yori_sandbox::image::base_image_supports_balloon_telemetry(&b.version))
-        {
-            let upgraded = self.ensure_restart_image(mgr, latest).await?;
-            let _ = self.preflight_before_image_download(mgr).await?;
-            return Ok(upgraded);
+        self.stop_sandbox_vm(&mgr).await?;
+        if let Err(err) = self.patch_sandbox_enabled(&mgr, false).await {
+            bail!("sandbox stopped, but saving enabled=false failed: {err:#}");
         }
-        Ok(img)
-    }
-
-    async fn ensure_restart_image(
-        &self,
-        mgr: &Arc<SandboxManager>,
-        cfg: SandboxConfig,
-    ) -> Result<Option<BaseImageLayout>> {
-        let img = self.ensure_base_image_blocking(mgr.clone(), cfg).await?;
-        self.check_restart_host_key_compat(mgr, img.as_ref()).await?;
-        Ok(img)
-    }
-
-    async fn check_restart_host_key_compat(
-        &self,
-        mgr: &Arc<SandboxManager>,
-        image: Option<&BaseImageLayout>,
-    ) -> Result<()> {
-        let Some(image) = image else { return Ok(()) };
-        let host_key = self.identity.device_key().map_err(|why| anyhow::anyhow!("host key unavailable: {why}"))?;
-        let (m, host_pub, version) = (mgr.clone(), host_key.public().to_string(), image.version.clone());
-        tokio::task::spawn_blocking(move || -> Result<()> {
-            let active = m.inspect_active_state()?;
-            if let Some(dir) = active.active_dir(m.paths()) {
-                yori_sandbox::image::validate_launch_paths_readonly(&dir, None)?;
-                yori_sandbox::image::check_image_supports_host_key(&dir, &host_pub, &version)?;
-            }
-            Ok(())
-        })
-        .await?
+        Ok(())
     }
 
     async fn finish_sandbox_operation(&self, mut outcome: OperationOutcome) {

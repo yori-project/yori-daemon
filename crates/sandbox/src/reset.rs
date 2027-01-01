@@ -35,6 +35,16 @@ impl SandboxManager {
         self.wipe_stopped_generation_with_outcome(expected_generation, None)
     }
 
+    /// Acquire the exclusive cross-process instance lock (`sandbox.lock`) with
+    /// bounded timeout and daemon-shutdown cancellation.
+    pub fn acquire_instance_lock(&self) -> Result<macos_locks::InstanceLock, SandboxError> {
+        macos_locks::acquire_instance_lock_cancellable(
+            &self.paths.instance_root(),
+            &self.cancelled,
+            macos_locks::INSTANCE_LOCK_TIMEOUT,
+        )
+    }
+
     /// Same as [`Self::wipe_stopped_generation`], atomically recording `completed`
     /// and clearing `active_operation` in the same `active.json` write as clearing
     /// `intent` so a crash immediately afterward never marks the reset failed.
@@ -43,7 +53,18 @@ impl SandboxManager {
         expected_generation: Option<u64>,
         completed: Option<OperationOutcome>,
     ) -> Result<SandboxStatus, SandboxError> {
-        let _lock = macos_locks::acquire_instance_lock_in(&self.paths.instance_root())?;
+        let lock = self.acquire_instance_lock()?;
+        self.wipe_stopped_generation_locked(&lock, expected_generation, completed)
+    }
+
+    /// Same as [`Self::wipe_stopped_generation_with_outcome`] when the caller
+    /// already holds `sandbox.lock` outside any in-process disk-commit fence.
+    pub fn wipe_stopped_generation_locked(
+        &self,
+        _lock: &macos_locks::InstanceLock,
+        expected_generation: Option<u64>,
+        completed: Option<OperationOutcome>,
+    ) -> Result<SandboxStatus, SandboxError> {
         let Some(mut state) = self.load_state_for_wipe(expected_generation)? else {
             return self.wipe_orphaned_generations(completed);
         };
@@ -96,16 +117,49 @@ impl SandboxManager {
     }
 
     fn remove_reset_targets(&self, state: &ActiveState) -> Result<(), SandboxError> {
-        if let Some(dir) = state.active_dir(&self.paths) {
-            macos_runtime::remove_generation_files(&dir, state.legacy_dir.is_some())?;
+        self.remove_active_reset_target(state)?;
+        let Some(LifecycleIntent::Resetting {
+            generation,
+            public_key,
+            sweep_generations,
+            sweep_identities,
+            orphan_only,
+            sweep_legacy,
+            ..
+        }) = &state.intent
+        else {
+            return Ok(());
+        };
+        for &gen_id in sweep_generations {
+            let expected_key = sweep_expected_key(gen_id, *generation, *orphan_only, public_key, sweep_identities);
+            let policy =
+                crate::reset_fs::WipeIdentityPolicy::ConfirmedOnDisk { expected_gen: Some(gen_id), expected_key };
+            crate::reset_fs::remove_verified_generation_files(&self.paths.generation_dir(gen_id), false, policy)?;
         }
-        if let Some(LifecycleIntent::Resetting { sweep_generations, sweep_legacy, .. }) = &state.intent {
-            for &gen_id in sweep_generations {
-                macos_runtime::remove_generation_files(&self.paths.generation_dir(gen_id), false)?;
+        self.remove_swept_legacy_dir(state, sweep_legacy.as_ref())
+    }
+
+    fn remove_active_reset_target(&self, state: &ActiveState) -> Result<(), SandboxError> {
+        let Some(dir) = state.active_dir(&self.paths) else { return Ok(()) };
+        let is_legacy = state.legacy_dir.is_some();
+        let expected_gen = (!is_legacy).then_some(state.active_generation).flatten();
+        let policy = match &state.intent {
+            Some(LifecycleIntent::Resetting { public_key, active_disk_verified, .. }) => {
+                let expected_key = public_key.as_deref().or(state.enrolled_public_key.as_deref());
+                if *active_disk_verified {
+                    crate::reset_fs::WipeIdentityPolicy::ConfirmedOnDisk { expected_gen, expected_key }
+                } else {
+                    crate::reset_fs::WipeIdentityPolicy::AllowMissingOnDisk { expected_gen, expected_key }
+                }
             }
-            self.remove_swept_legacy_dir(state, sweep_legacy.as_ref())?;
-        }
-        Ok(())
+            _ => match state.enrolled_public_key.as_deref() {
+                Some(k) => {
+                    crate::reset_fs::WipeIdentityPolicy::AllowMissingOnDisk { expected_gen, expected_key: Some(k) }
+                }
+                None => return crate::reset_fs::remove_generation_files(&dir, is_legacy),
+            },
+        };
+        crate::reset_fs::remove_verified_generation_files(&dir, is_legacy, policy)
     }
 
     fn remove_swept_legacy_dir(
@@ -124,7 +178,11 @@ impl SandboxManager {
             ));
         }
         if crate::migration::detect_legacy_instance_with_lock(&self.paths)?.is_some() {
-            macos_runtime::remove_generation_files(&target.dir, true)?;
+            let policy = crate::reset_fs::WipeIdentityPolicy::ConfirmedOnDisk {
+                expected_gen: None,
+                expected_key: target.public_key.as_deref(),
+            };
+            crate::reset_fs::remove_verified_generation_files(&target.dir, true, policy)?;
         }
         Ok(())
     }
@@ -212,6 +270,7 @@ impl SandboxManager {
                 .filter(|k| legacy_key.as_deref() != Some(k.as_str()))
                 .cloned()
                 .collect();
+            let active_disk_verified = legacy_key.is_some();
             return Ok(ActiveState {
                 next_generation: next_generation_floor(max_gen.unwrap_or(0).max(1))?,
                 active_generation: Some(1),
@@ -225,6 +284,7 @@ impl SandboxManager {
                     sweep_identities,
                     orphan_only: false,
                     sweep_legacy: None,
+                    active_disk_verified,
                 }),
                 ..ActiveState::default()
             });
@@ -249,6 +309,7 @@ impl SandboxManager {
                 sweep_identities,
                 orphan_only: true,
                 sweep_legacy: None,
+                active_disk_verified: false,
             }),
             ..ActiveState::default()
         })
@@ -287,70 +348,21 @@ fn apply_completed_outcome(state: &mut ActiveState, completed: Option<OperationO
     }
 }
 
-/// Remove all persisted files for `dir` (deleting `gen-<N>` or legacy files).
-pub(crate) fn clear_generation_dir(dir: &std::path::Path, is_legacy: bool) -> Result<(), SandboxError> {
-    if !is_legacy {
-        return remove_native_generation_dir(dir);
+fn sweep_expected_key<'a>(
+    gen_id: u64,
+    intent_gen: u64,
+    orphan_only: bool,
+    primary: &'a Option<String>,
+    identities: &'a [(u64, String)],
+) -> Option<&'a str> {
+    if !identities.is_empty() {
+        identities.iter().find(|(id, _)| *id == gen_id).map(|(_, k)| k.as_str())
+    } else if orphan_only && gen_id == intent_gen {
+        primary.as_deref()
+    } else {
+        None
     }
-    if !crate::migration::ensure_unredirected_legacy_dir(dir)? {
-        return Ok(());
-    }
-    for rel in ["disk.img", "state.json", "identity.json", "vm.sock"] {
-        let p = dir.join(rel);
-        match std::fs::remove_file(&p) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(SandboxError::Io(format!("remove legacy sandbox file {}: {e}", p.display()))),
-        }
-    }
-    clean_legacy_seed_dir(&dir.join("seed"))?;
-    remove_path_if_present(&dir.join("staging"))
 }
 
-fn remove_native_generation_dir(dir: &std::path::Path) -> Result<(), SandboxError> {
-    let meta = match std::fs::symlink_metadata(dir) {
-        Ok(m) => m,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(SandboxError::Io(format!("inspect sandbox generation {}: {e}", dir.display()))),
-    };
-    if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
-        return Err(SandboxError::Config(format!(
-            "refusing to wipe symlinked or non-directory sandbox generation {}",
-            dir.display()
-        )));
-    }
-    std::fs::remove_dir_all(dir)
-        .map_err(|e| SandboxError::Io(format!("remove sandbox generation {}: {e}", dir.display())))
-}
-
-fn clean_legacy_seed_dir(seed_dir: &std::path::Path) -> Result<(), SandboxError> {
-    let meta = match std::fs::symlink_metadata(seed_dir) {
-        Ok(m) => m,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(SandboxError::Io(format!("inspect legacy seed {}: {e}", seed_dir.display()))),
-    };
-    if meta.file_type().is_symlink() {
-        // Unlink the redirected symlink itself without traversing into its target.
-        return std::fs::remove_file(seed_dir)
-            .map_err(|e| SandboxError::Io(format!("remove legacy seed symlink {}: {e}", seed_dir.display())));
-    }
-    if meta.file_type().is_dir() {
-        let bin = seed_dir.join("yori-linux-aarch64");
-        match std::fs::remove_file(&bin) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(SandboxError::Io(format!("remove legacy sandbox file {}: {e}", bin.display()))),
-        }
-    }
-    Ok(())
-}
-
-fn remove_path_if_present(path: &std::path::Path) -> Result<(), SandboxError> {
-    let meta = match std::fs::symlink_metadata(path) {
-        Ok(m) => m,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(SandboxError::Io(format!("inspect legacy sandbox path {}: {e}", path.display()))),
-    };
-    let res = if meta.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };
-    res.map_err(|e| SandboxError::Io(format!("remove legacy sandbox path {}: {e}", path.display())))
-}
+#[cfg(test)]
+pub(crate) use crate::reset_fs::clear_generation_dir;

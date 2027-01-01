@@ -369,7 +369,7 @@ def _clone_git_bundle(tmp_path: str, dest: str, run_as_yori: Callable, opts: clo
         clone_opts = {"cwd_fd": staging_fd, "fsize_limit": max(0, o.max_expanded)}
         res = clone_base._run_bounded(
             run_as_yori,
-            ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.logAllRefUpdates=false", "clone", "--no-checkout", tmp_path, "project"],
+            ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.logAllRefUpdates=false", "clone", "--origin", "origin", "--no-checkout", tmp_path, "project"],
             dl,
             clone_opts,
         )

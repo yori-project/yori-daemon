@@ -7,11 +7,14 @@ use crate::protocol::{ControlRequest, send_request};
 use crate::provider::SandboxError;
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
+
+pub(crate) const INSTANCE_LOCK_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Exclusive `flock` guard held across start/stop/reset to prevent concurrent
 /// supervisor launches or socket races.
-pub(crate) struct InstanceLock {
+pub struct InstanceLock {
     _file: fs::File,
 }
 
@@ -29,7 +32,11 @@ impl Drop for InstanceLock {
     }
 }
 
-pub(crate) fn acquire_instance_lock_in(dir: &Path) -> Result<InstanceLock, SandboxError> {
+pub(crate) fn acquire_instance_lock_cancellable(
+    dir: &Path,
+    cancelled: &AtomicBool,
+    timeout: Duration,
+) -> Result<InstanceLock, SandboxError> {
     create_private_dir(dir)?;
     let lock_path = dir.join("sandbox.lock");
     let file = fs::OpenOptions::new()
@@ -40,13 +47,15 @@ pub(crate) fn acquire_instance_lock_in(dir: &Path) -> Result<InstanceLock, Sandb
         .open(&lock_path)
         .map_err(|e| SandboxError::Io(format!("open {}: {e}", lock_path.display())))?;
     #[cfg(unix)]
-    {
-        use std::os::unix::io::AsRawFd;
-        // SAFETY: `file` is a valid open descriptor; `flock` blocks until lock acquired.
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
-            return Err(SandboxError::Io(format!("lock {}: {}", lock_path.display(), std::io::Error::last_os_error())));
-        }
-    }
+    crate::image_lock::lock_file_cancellable(
+        &file,
+        &lock_path,
+        cancelled,
+        timeout,
+        "timed out waiting for another sandbox operation to finish",
+    )?;
+    #[cfg(not(unix))]
+    let _ = (cancelled, timeout);
     Ok(InstanceLock { _file: file })
 }
 

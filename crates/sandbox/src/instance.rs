@@ -53,6 +53,8 @@ pub enum LifecycleIntent {
         orphan_only: bool,
         #[serde(default)]
         sweep_legacy: Option<crate::reset::SweptLegacyTarget>,
+        #[serde(default)]
+        active_disk_verified: bool,
     },
 }
 
@@ -125,6 +127,7 @@ impl ActiveState {
 
     pub fn save(&self, path: &Path) -> Result<(), SandboxError> {
         let bounded = bounded_state_for_save(self);
+        validate_loaded_active(bounded.as_ref())?;
         let bytes = serde_json::to_vec_pretty(bounded.as_ref())
             .map_err(|e| SandboxError::Io(format!("encode active.json: {e}")))?;
         if bytes.len() as u64 > MAX_ACTIVE_STATE_BYTES {
@@ -355,12 +358,8 @@ pub use crate::migration::{
 };
 
 fn bounded_state_for_save(state: &ActiveState) -> std::borrow::Cow<'_, ActiveState> {
-    if !state
-        .last_operation
-        .as_ref()
-        .and_then(|o| o.error.as_deref())
-        .is_some_and(|e| e.len() > MAX_OPERATION_ERROR_BYTES)
-    {
+    let err_len = state.last_operation.as_ref().and_then(|o| o.error.as_deref()).map_or(0, str::len);
+    if err_len <= MAX_OPERATION_ERROR_BYTES {
         return std::borrow::Cow::Borrowed(state);
     }
     let mut copy = state.clone();
@@ -372,10 +371,7 @@ fn bounded_state_for_save(state: &ActiveState) -> std::borrow::Cow<'_, ActiveSta
 
 fn validate_loaded_active(state: &ActiveState) -> Result<(), SandboxError> {
     if state.schema != ACTIVE_STATE_SCHEMA {
-        return Err(SandboxError::Config(format!(
-            "unsupported active.json schema {} (expected {ACTIVE_STATE_SCHEMA})",
-            state.schema
-        )));
+        return Err(SandboxError::Config(format!("unsupported active.json schema {}", state.schema)));
     }
     if state.legacy_dir.is_some() && state.active_generation.is_none() {
         return Err(SandboxError::RecoveryRequired("sandbox active.json references a legacy instance without an active_generation; inspect active.json before resetting".into()));

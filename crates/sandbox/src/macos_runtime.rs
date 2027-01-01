@@ -311,6 +311,7 @@ pub(crate) fn reset_state_in(
         IdentityLoad::Valid(id) => Some(id.public_key),
         IdentityLoad::Missing | IdentityLoad::Corrupt(_) => None,
     };
+    let verified = old_key.is_some();
     if let Some(generation) = state.active_generation {
         state.intent = Some(crate::instance::LifecycleIntent::Resetting {
             generation,
@@ -320,6 +321,7 @@ pub(crate) fn reset_state_in(
             sweep_identities: Default::default(),
             orphan_only: false,
             sweep_legacy: None,
+            active_disk_verified: verified,
         });
         state.save(&paths.active_state_file())?;
     }
@@ -335,7 +337,4 @@ pub(crate) fn reset_state_in(
 pub(crate) fn clear_reset_state(state: &mut ActiveState) {
     (state.active_generation, state.legacy_dir, state.intent, state.enrolled_public_key) = (None, None, None, None);
 }
-pub(crate) fn remove_generation_files(dir: &Path, is_legacy: bool) -> Result<(), SandboxError> {
-    let _vm_lock = crate::macos_locks::acquire_vm_lock_nonblocking_in(dir)?;
-    crate::reset::clear_generation_dir(dir, is_legacy)
-}
+pub(crate) use crate::reset_fs::remove_generation_files;

@@ -40,18 +40,25 @@ pub(crate) fn acquire_image_cache_lock_with_timeout(
     }
     let file = opts.open(&lock_path).map_err(|e| SandboxError::Io(format!("open {}: {e}", lock_path.display())))?;
     #[cfg(unix)]
-    lock_file_cancellable(&file, &lock_path, cancelled, timeout)?;
+    lock_file_cancellable(
+        &file,
+        &lock_path,
+        cancelled,
+        timeout,
+        "timed out waiting for another sandbox image download to finish",
+    )?;
     #[cfg(not(unix))]
     let _ = (cancelled, timeout);
     Ok(ImageCacheLock { _file: file })
 }
 
 #[cfg(unix)]
-fn lock_file_cancellable(
+pub(crate) fn lock_file_cancellable(
     file: &File,
     lock_path: &Path,
     cancelled: &AtomicBool,
     timeout: Duration,
+    timeout_msg: &str,
 ) -> Result<(), SandboxError> {
     use std::os::unix::io::AsRawFd;
     let started = Instant::now();
@@ -68,9 +75,7 @@ fn lock_file_cancellable(
             return Err(SandboxError::Io(format!("lock {}: {err}", lock_path.display())));
         }
         if started.elapsed() >= timeout {
-            return Err(SandboxError::HelperFailed(
-                "timed out waiting for another sandbox image download to finish".into(),
-            ));
+            return Err(SandboxError::HelperFailed(timeout_msg.into()));
         }
         std::thread::sleep(IMAGE_LOCK_POLL);
     }

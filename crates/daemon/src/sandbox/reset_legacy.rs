@@ -230,6 +230,7 @@ pub(super) fn synthetic_recovery_reset_state(mgr: &SandboxManager) -> Result<Act
             sweep_identities,
             orphan_only: true,
             sweep_legacy: None,
+            active_disk_verified: false,
         }),
         enrolled_public_key: None,
         ..ActiveState::default()
@@ -251,6 +252,7 @@ fn synthetic_legacy_recovery_state(
         IdentityLoad::Missing | IdentityLoad::Corrupt(_) => None,
     };
     let extra_public_keys = extra_sweep_keys(&sweep_identities, legacy_key.as_deref());
+    let active_disk_verified = legacy_key.is_some();
     Ok(ActiveState {
         next_generation: yori_sandbox::next_generation_floor(max_gen.max(1))?,
         active_generation: Some(1),
@@ -264,6 +266,7 @@ fn synthetic_legacy_recovery_state(
             sweep_identities,
             orphan_only: false,
             sweep_legacy: None,
+            active_disk_verified,
         }),
         enrolled_public_key: None,
         ..ActiveState::default()

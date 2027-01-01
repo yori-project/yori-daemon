@@ -229,6 +229,7 @@ pub(super) fn validate_reset_recovery_target(mgr: &SandboxManager, active: &Acti
         sweep_identities,
         orphan_only,
         sweep_legacy,
+        ..
     }) = &active.intent
     else {
         bail!("missing sandbox reset intent during recovery");

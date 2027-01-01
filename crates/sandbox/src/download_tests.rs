@@ -371,3 +371,28 @@ fn fifo_payload_symlinked_stop_dir_and_malformed_legacy_config_fail_closed() {
     assert!(!paths.config_file().exists());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[cfg(unix)]
+#[test]
+fn instance_lock_acquisition_is_cancellable_when_held_by_another_process() {
+    let root = std::env::temp_dir().join(format!("yori-sb-inst-lock-cancel-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let paths = crate::SandboxPaths::for_daemon(root.join("yori"), None, None, Some(root.clone()), None);
+    let holder = crate::macos_locks::acquire_instance_lock_cancellable(
+        &paths.instance_root(),
+        &AtomicBool::new(false),
+        Duration::from_secs(5),
+    )
+    .unwrap();
+    let mgr = std::sync::Arc::new(crate::SandboxManager::for_host(paths));
+    let cancel_mgr = mgr.clone();
+    let t = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(80));
+        cancel_mgr.cancel_in_flight();
+    });
+    let err = mgr.acquire_instance_lock().err().expect("held sandbox.lock must cancel promptly");
+    t.join().unwrap();
+    assert!(err.to_string().contains("cancelled"), "unexpected error: {err}");
+    drop(holder);
+    let _ = fs::remove_dir_all(&root);
+}

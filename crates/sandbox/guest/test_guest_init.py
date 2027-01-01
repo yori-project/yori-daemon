@@ -883,6 +883,41 @@ class StagedArchiveCloneTests(unittest.TestCase):
         self.assertIn("timed out", res.stderr)
         self.assertLess(elapsed, 0.5, f"deadline was not enforced after pipe EOF (took {elapsed:.2f}s)")
 
+    def test_clone_git_bundle_ignores_user_default_remote_name(self):
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "src")
+            fake_home = os.path.join(tmp, "home")
+            os.makedirs(src)
+            os.makedirs(fake_home)
+            with open(os.path.join(fake_home, ".gitconfig"), "w", encoding="utf-8") as f:
+                f.write("[clone]\n\tdefaultRemoteName = upstream\n")
+            subprocess.run(["git", "init", "-q", "-b", "main", src], check=True)
+            with open(os.path.join(src, "hello.txt"), "w", encoding="utf-8") as f:
+                f.write("hi\n")
+            subprocess.run(["git", "-C", src, "add", "."], check=True)
+            subprocess.run(["git", "-C", src, "-c", "user.name=T", "-c", "user.email=t@e", "commit", "-qm", "init"], check=True)
+            bundle = os.path.join(tmp, "repo.bundle")
+            subprocess.run(["git", "-C", src, "bundle", "create", "-q", bundle, "HEAD", "--glob=refs/heads/*", "--glob=refs/tags/*"], check=True)
+
+            prev_home = os.environ.get("HOME")
+            prev_cfg = os.environ.pop("GIT_CONFIG_GLOBAL", None)
+            os.environ["HOME"] = fake_home
+            try:
+                dest = os.path.join(tmp, "cloned")
+                res = vsock._clone_git_bundle(bundle, dest, _run_local_cmd, opts=vsock.CloneOptions(head_ref="refs/heads/main"))
+            finally:
+                if prev_home is None:
+                    os.environ.pop("HOME", None)
+                else:
+                    os.environ["HOME"] = prev_home
+                if prev_cfg is not None:
+                    os.environ["GIT_CONFIG_GLOBAL"] = prev_cfg
+            self.assertTrue(res["ok"], f"clone must succeed even with clone.defaultRemoteName=upstream, got: {res}")
+            remotes = subprocess.run(["git", "-C", dest, "remote"], capture_output=True, text=True, check=True).stdout.strip()
+            self.assertEqual(remotes, "", "temporary bundle remote must be removed")
+
 
 if __name__ == "__main__":
     unittest.main()

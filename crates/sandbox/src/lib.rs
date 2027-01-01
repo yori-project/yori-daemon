@@ -30,6 +30,7 @@ pub mod paths;
 pub mod protocol;
 pub mod provider;
 mod reset;
+mod reset_fs;
 pub mod resources;
 mod seed;
 pub mod windows;
@@ -48,6 +49,7 @@ pub use instance::{
     ensure_migrated_state, inspect_active_state,
 };
 pub use macos_host::is_host_supported;
+pub use macos_locks::InstanceLock;
 pub use provider::{
     CloneOutcome, CloneRequest, CloneTarget, CloneTransferCheck, HostIdentity, ProgressStage, RecipeKind,
     SandboxEndpoint, SandboxError, SandboxPhase, SandboxProgress, SandboxProvider, SandboxStatus, StartRequest,

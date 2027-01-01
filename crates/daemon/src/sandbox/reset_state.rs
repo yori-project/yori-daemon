@@ -92,12 +92,13 @@ fn build_planned_reset(
         &sweep_generations,
         &sweep_identities,
     );
+    let active_disk_verified = matches!(active.load_identity(mgr.paths()), yori_sandbox::IdentityLoad::Valid(_));
     let state_to_commit = build_reset_commit_state(
         active,
         &primary_str,
         &extra_public_keys,
         (sweep_generations, sweep_identities),
-        legacy_sweep.sweep_legacy,
+        (legacy_sweep.sweep_legacy, active_disk_verified),
     );
     let keys = dedup_parsed_keys(primary_str.into_iter().chain(extra_public_keys));
     Ok(PlannedReset {
@@ -116,8 +117,9 @@ fn build_reset_commit_state(
     primary_str: &Option<String>,
     extra_public_keys: &[String],
     sweep: (Vec<u64>, Vec<(u64, String)>),
-    sweep_legacy: Option<yori_sandbox::SweptLegacyTarget>,
+    legacy_and_disk: (Option<yori_sandbox::SweptLegacyTarget>, bool),
 ) -> Option<ActiveState> {
+    let (sweep_legacy, active_disk_verified) = legacy_and_disk;
     let generation = active.active_generation;
     let commit_gen = generation.or_else(|| sweep.0.last().copied()).or(sweep_legacy.is_some().then_some(0))?;
     active.intent = Some(LifecycleIntent::Resetting {
@@ -128,6 +130,7 @@ fn build_reset_commit_state(
         sweep_identities: sweep.1,
         orphan_only: generation.is_none(),
         sweep_legacy,
+        active_disk_verified,
     });
     Some(active)
 }
@@ -320,8 +323,12 @@ impl Daemon {
         let (wipe_mgr, me) = (mgr.clone(), self.me.clone());
         tokio::task::spawn_blocking(move || {
             let d = me.upgrade().ok_or_else(|| anyhow::anyhow!("the daemon is restarting; try again in a moment"))?;
+            if d.sandbox.is_sealed() {
+                bail!("the daemon is restarting; try again in a moment");
+            }
+            let lock = wipe_mgr.acquire_instance_lock().map_err(anyhow::Error::from)?;
             d.sandbox.commit_disk_if_unsealed(|| {
-                wipe_mgr.wipe_stopped_generation_with_outcome(expected, outcome).map_err(anyhow::Error::from)
+                wipe_mgr.wipe_stopped_generation_locked(&lock, expected, outcome).map_err(anyhow::Error::from)
             })
         })
         .await??;

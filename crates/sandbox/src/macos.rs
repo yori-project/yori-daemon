@@ -8,7 +8,10 @@ use crate::image::{BaseImageLayout, ImageStatus, VerifiedImageSnapshot, create_p
 use crate::image_publish::{ImageResolveCtx, resolve_base_image_cached};
 use crate::instance::{ActiveState, ensure_migrated_state, inspect_active_state};
 use crate::macos_helper::{SpawnedHelper, locate_helper_for, spawn_detached_helper};
-use crate::macos_locks::{VmLockState, acquire_instance_lock_in, is_vm_lock_held_in, vm_lock_state_in};
+use crate::macos_locks::{
+    INSTANCE_LOCK_TIMEOUT, InstanceLock, VmLockState, acquire_instance_lock_cancellable, is_vm_lock_held_in,
+    vm_lock_state_in,
+};
 pub use crate::macos_runtime::LaunchSpec;
 use crate::macos_runtime::{
     LaunchSpecInput, LaunchTarget, inspect_effective_base_image_quick, parse_clone_reply, preflight_active_state,
@@ -53,6 +56,9 @@ impl MacOsVirtualizationProvider {
         (!self.cancelled.load(Ordering::SeqCst))
             .then_some(())
             .ok_or_else(|| SandboxError::HelperFailed("sandbox operation cancelled because daemon is stopping".into()))
+    }
+    fn instance_lock(&self) -> Result<InstanceLock, SandboxError> {
+        acquire_instance_lock_cancellable(&self.paths.instance_root(), &self.cancelled, INSTANCE_LOCK_TIMEOUT)
     }
     fn inspect_state(&self) -> Result<ActiveState, SandboxError> {
         inspect_active_state(&self.paths, is_vm_lock_held_in)
@@ -244,7 +250,7 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         on_progress: &mut dyn FnMut(SandboxProgress),
     ) -> Result<Option<BaseImageLayout>, SandboxError> {
         self.require_supported()?;
-        let _lock = acquire_instance_lock_in(&self.paths.instance_root())?;
+        let _lock = self.instance_lock()?;
         let img_lock = crate::download::acquire_image_cache_lock(&self.paths.image_dir(), &self.cancelled)?;
         let auto = config.resource_mode == crate::resources::ResourceMode::Auto;
         resolve_base_image_cached(self.image_ctx(auto), None, on_progress, &img_lock)
@@ -267,7 +273,7 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         on_progress: &mut dyn FnMut(SandboxProgress),
     ) -> Result<SandboxStatus, SandboxError> {
         self.require_supported()?;
-        let _lock = acquire_instance_lock_in(&self.paths.instance_root())?;
+        let _lock = self.instance_lock()?;
         let mut state = self.load_state()?;
         crate::instance::validate_startable_state(&state, &self.paths)?;
         if let Some(live) = self.try_reconnect_live(&state, on_progress)? {
@@ -276,7 +282,7 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         self.launch_new_supervisor(&mut state, req, on_progress)
     }
     fn stop(&self) -> Result<SandboxStatus, SandboxError> {
-        let _lock = acquire_instance_lock_in(&self.paths.instance_root())?;
+        let _lock = self.instance_lock()?;
         match self.inspect_state() {
             Ok(state) => stop_state_supervisors(&self.paths, &state, CONTROL_TIMEOUT).map(|()| SandboxStatus::off()),
             Err(SandboxError::RecoveryRequired(_) | SandboxError::Config(_)) => {
@@ -286,7 +292,7 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         }
     }
     fn reset(&self) -> Result<SandboxStatus, SandboxError> {
-        let _lock = acquire_instance_lock_in(&self.paths.instance_root())?;
+        let _lock = self.instance_lock()?;
         reset_state_in(&self.paths, self.load_state()?, CONTROL_TIMEOUT)?;
         Ok(self.status())
     }
@@ -297,7 +303,7 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         &self,
         on_progress: &mut dyn FnMut(SandboxProgress),
     ) -> Result<SandboxStatus, SandboxError> {
-        let _lock = acquire_instance_lock_in(&self.paths.instance_root())?;
+        let _lock = self.instance_lock()?;
         download_signed_image_cancellable(&self.paths.image_dir(), &self.cancelled, on_progress)?;
         Ok(self.status())
     }

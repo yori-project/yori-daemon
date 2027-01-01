@@ -310,3 +310,71 @@ async fn restart_honors_permission_revocation_made_during_vm_stop() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn restart_holds_config_lock_during_vm_stop_blocking_concurrent_disk_shrink() {
+    struct CheckLockDuringStopProvider {
+        config_lock: Arc<tokio::sync::Mutex<()>>,
+        lock_was_held_during_stop: Arc<AtomicBool>,
+    }
+    impl SandboxProvider for CheckLockDuringStopProvider {
+        fn recipe(&self) -> RecipeKind {
+            RecipeKind::MacOsVirtualization
+        }
+        fn is_supported(&self) -> bool {
+            true
+        }
+        fn status(&self) -> SandboxStatus {
+            SandboxStatus::off()
+        }
+        fn preflight_start(&self, _config: &SandboxConfig) -> Result<(), SandboxError> {
+            Ok(())
+        }
+        fn ensure_base_image_with_progress(
+            &self,
+            _on_progress: &mut dyn FnMut(yori_sandbox::SandboxProgress),
+        ) -> Result<Option<BaseImageLayout>, SandboxError> {
+            Ok(None)
+        }
+        fn start(&self, _config: &SandboxConfig, _host: &HostIdentity) -> Result<SandboxStatus, SandboxError> {
+            Err(SandboxError::HelperFailed("stop after launch check".into()))
+        }
+        fn stop(&self) -> Result<SandboxStatus, SandboxError> {
+            self.lock_was_held_during_stop.store(self.config_lock.try_lock().is_err(), Ordering::SeqCst);
+            Ok(SandboxStatus::off())
+        }
+        fn reset(&self) -> Result<SandboxStatus, SandboxError> {
+            unreachable!()
+        }
+        fn repair_base_image(&self) -> Result<SandboxStatus, SandboxError> {
+            unreachable!()
+        }
+        fn clone_project(&self, _: &std::path::Path, _: &str, _: &CloneTarget) -> Result<CloneOutcome, SandboxError> {
+            unreachable!()
+        }
+    }
+
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-restart-lock-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let paths = yori_sandbox::SandboxPaths::for_daemon(root.clone(), None, None, Some(root.clone()), None);
+    std::fs::create_dir_all(paths.sandbox_root()).unwrap();
+    std::fs::write(paths.config_file(), "enabled = true\nnetwork = \"offline\"\ndisk_gib = 32\n").unwrap();
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let held = Arc::new(AtomicBool::new(false));
+    let provider = CheckLockDuringStopProvider {
+        config_lock: daemon.sandbox.config_lock.clone(),
+        lock_was_held_during_stop: held.clone(),
+    };
+    daemon.sandbox.state.lock().unwrap().manager =
+        Some(Arc::new(yori_sandbox::SandboxManager::with_provider(paths.clone(), Box::new(provider))));
+
+    let _ = daemon.do_sandbox_restart().await;
+    assert!(held.load(Ordering::SeqCst), "config_lock must remain held from final preflight through VM stop");
+    assert!(
+        std::fs::read_to_string(paths.config_file()).unwrap().contains("enabled = true"),
+        "restart must not flip enabled=false during stop"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

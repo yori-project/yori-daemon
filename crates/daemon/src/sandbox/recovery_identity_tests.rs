@@ -53,6 +53,7 @@ async fn startup_recovery_refuses_reset_replay_when_identity_disagrees_with_inte
             sweep_identities: Default::default(),
             orphan_only: false,
             sweep_legacy: None,
+            active_disk_verified: false,
         }),
         ..Default::default()
     };
@@ -91,6 +92,7 @@ fn reset_recovery_validator_rejects_enrolled_and_sweep_identity_mismatches() {
             sweep_identities: Default::default(),
             orphan_only: false,
             sweep_legacy: None,
+            active_disk_verified: false,
         }),
         ..Default::default()
     };
@@ -110,6 +112,7 @@ fn reset_recovery_validator_rejects_enrolled_and_sweep_identity_mismatches() {
             sweep_identities: Default::default(),
             orphan_only: true,
             sweep_legacy: None,
+            active_disk_verified: false,
         }),
         ..Default::default()
     };
@@ -376,6 +379,7 @@ fn swapped_or_wrong_gen_sweep_identities_fail_reset_planning_and_recovery() {
             sweep_identities: vec![(1, key1.to_string()), (2, key2.to_string())],
             orphan_only: true,
             sweep_legacy: None,
+            active_disk_verified: false,
         }),
         ..Default::default()
     };
@@ -456,6 +460,7 @@ fn reset_recovery_fails_closed_when_recorded_identity_disappears_while_disk_stil
             sweep_identities: vec![(2, key2.to_string())],
             orphan_only: false,
             sweep_legacy: None,
+            active_disk_verified: false,
         }),
         ..Default::default()
     };
@@ -540,6 +545,7 @@ fn conflicting_legacy_identity_files_block_reset_reservation_and_recovery_replay
             sweep_identities: Vec::new(),
             orphan_only: false,
             sweep_legacy: None,
+            active_disk_verified: false,
         }),
         ..Default::default()
     };
@@ -573,7 +579,8 @@ async fn stop_is_allowed_nonpersisting_when_existing_active_json_requires_recove
     let daemon = Daemon::start(cfg).await.unwrap();
     let paths = yori_sandbox::SandboxPaths::for_daemon(root.clone(), None, None, Some(root.clone()), None);
     let damaged = yori_sandbox::ActiveState { active_generation: Some(0), next_generation: 2, ..Default::default() };
-    damaged.save(&paths.active_state_file()).unwrap();
+    std::fs::create_dir_all(paths.instance_root()).unwrap();
+    std::fs::write(paths.active_state_file(), serde_json::to_vec_pretty(&damaged).unwrap()).unwrap();
     let raw_before = std::fs::read(paths.active_state_file()).unwrap();
     let mgr = Arc::new(yori_sandbox::SandboxManager::with_provider(
         paths.clone(),

@@ -330,7 +330,9 @@ fn legacy_dir_without_active_generation_is_rejected_on_load_and_hides_active_dir
     let bad = ActiveState { active_generation: None, legacy_dir: Some(legacy_dir), ..Default::default() };
     assert!(bad.active_dir(&paths).is_none(), "active_dir must not resolve legacy_dir without active_generation");
     let active_path = paths.active_state_file();
-    bad.save(&active_path).unwrap();
+    assert!(bad.save(&active_path).is_err(), "save must reject legacy_dir without active_generation");
+    fs::create_dir_all(active_path.parent().unwrap()).unwrap();
+    fs::write(&active_path, serde_json::to_vec_pretty(&bad).unwrap()).unwrap();
     assert!(
         matches!(ActiveState::load(&active_path), Err(SandboxError::RecoveryRequired(_))),
         "active.json with legacy_dir and active_generation=None must require recovery"
@@ -380,10 +382,15 @@ fn load_rejects_exhausted_u64_max_counters() {
             ..Default::default()
         },
     ];
+    let valid = ActiveState { active_generation: Some(1), next_generation: 2, ..Default::default() };
+    valid.save(&path).unwrap();
     for state in cases {
-        state.save(&path).unwrap();
+        assert!(state.save(&path).is_err(), "save must reject invalid/exhausted counters");
+        assert_eq!(ActiveState::load(&path).unwrap().unwrap().next_generation, 2, "must not overwrite valid state");
+        fs::write(&path, serde_json::to_vec_pretty(&state).unwrap()).unwrap();
         let err = ActiveState::load(&path).expect_err("u64::MAX counter must fail with RecoveryRequired");
         assert!(matches!(err, SandboxError::RecoveryRequired(_)), "unexpected error: {err:?}");
+        valid.save(&path).unwrap();
     }
     let _ = fs::remove_dir_all(&root);
 }
@@ -497,6 +504,7 @@ fn save_bounds_huge_operation_errors_and_refuses_oversized_active_json() {
             sweep_identities: Vec::new(),
             orphan_only: false,
             sweep_legacy: None,
+            active_disk_verified: false,
         }),
         ..Default::default()
     };
@@ -527,5 +535,64 @@ fn wipe_rejects_exhausted_generation_floor_before_persisting_or_deleting() {
     assert_eq!(reloaded.next_generation, 2, "must not persist unreadable u64::MAX next_generation");
     assert!(gen1.join("disk.img").exists(), "must not delete gen-1 disk on exhausted floor");
     assert!(extreme.join("disk.img").exists(), "must not delete extreme generation disk");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn wipe_revalidates_pinned_legacy_identity_under_lock_before_deleting() {
+    let root = std::env::temp_dir().join(format!("yori-sb-wipe-reval-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let paths = SandboxPaths::for_daemon(root.join("yori"), Some(root.join("app")), None, Some(root.clone()), None);
+    let (gen1, legacy_dir) = (paths.generation_dir(1), paths.legacy_instance_dir().unwrap());
+    fs::create_dir_all(&gen1).unwrap();
+    fs::create_dir_all(&legacy_dir).unwrap();
+    let orig_key = yori_net::DeviceKey::generate().unwrap().public();
+    let repl_key = yori_net::DeviceKey::generate().unwrap().public();
+    let native_key = yori_net::DeviceKey::generate().unwrap().public();
+    save_persisted_identity_at(
+        &gen1.join("identity.json"),
+        &PersistedSandboxIdentity {
+            generation: 1,
+            public_key: native_key.to_string(),
+            fingerprint: native_key.fingerprint().hex(),
+        },
+    )
+    .unwrap();
+    fs::write(gen1.join("disk.img"), b"native").unwrap();
+    // Simulate legacy disk replaced with a different identity AFTER Resetting intent was persisted.
+    save_persisted_identity_at(
+        &legacy_dir.join("state.json"),
+        &PersistedSandboxIdentity {
+            generation: 1,
+            public_key: repl_key.to_string(),
+            fingerprint: repl_key.fingerprint().hex(),
+        },
+    )
+    .unwrap();
+    fs::write(legacy_dir.join("disk.img"), b"replacement-legacy").unwrap();
+    let active = ActiveState {
+        active_generation: Some(1),
+        next_generation: 2,
+        intent: Some(LifecycleIntent::Resetting {
+            generation: 1,
+            public_key: Some(native_key.to_string()),
+            extra_public_keys: vec![orig_key.to_string()],
+            sweep_generations: Vec::new(),
+            sweep_identities: Vec::new(),
+            orphan_only: false,
+            sweep_legacy: Some(crate::SweptLegacyTarget {
+                dir: legacy_dir.clone(),
+                public_key: Some(orig_key.to_string()),
+            }),
+            active_disk_verified: true,
+        }),
+        ..Default::default()
+    };
+    active.save(&paths.active_state_file()).unwrap();
+    let mgr = crate::SandboxManager::for_host(paths);
+
+    let err = mgr.wipe_stopped_generation(Some(1)).expect_err("changed legacy identity must abort wipe");
+    assert!(matches!(err, SandboxError::RecoveryRequired(_)), "unexpected error: {err:?}");
+    assert!(legacy_dir.join("disk.img").exists(), "replacement legacy disk must NOT be deleted");
     let _ = fs::remove_dir_all(&root);
 }
