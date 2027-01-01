@@ -1,12 +1,15 @@
 // Sandbox VM supervision: requests on channel 0 from an owner of the machine
-// (capability `sandbox`, envelope block 710..759).
+// (capability `sandbox`, envelope block 760..809).
 syntax = "proto3";
 
 package yori.client.m1;
 
 // Answered `SandboxState`, and pushed `SandboxState` again with id 0 on each
-// state or progress change until the connection ends.
+// state or progress change until `UnwatchSandbox` or the connection ends.
 message WatchSandbox {}
+
+// Stop pushing `SandboxState` updates on this connection; answered `SandboxUnwatched`.
+message UnwatchSandbox {}
 
 // Validate and persist desired sandbox configuration; answered `SandboxState`.
 message SandboxSaveConfig {
@@ -71,6 +74,8 @@ message SandboxCloned {
   string guest_path = 1;
   string method = 2;
 }
+
+message SandboxUnwatched {}
 
 message SandboxState {
   SandboxRecipe recipe = 1;

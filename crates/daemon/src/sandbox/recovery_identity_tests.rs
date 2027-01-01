@@ -1251,3 +1251,24 @@ async fn observer_refresh_while_busy_keeps_inflight_operation_until_finish() {
     drop(s);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn unwatch_sandbox_releases_watcher_and_stops_observer() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-unwatch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    daemon.sandbox.state.lock().unwrap().supported = true;
+    daemon.sandbox.watchers.lock().unwrap().insert(77, crate::task_guard::TaskGuard::spawn(std::future::pending()));
+    daemon.ensure_supervisor_observer();
+    assert_eq!(daemon.sandbox.watchers.lock().unwrap().len(), 1);
+    assert!(daemon.sandbox.observer.lock().unwrap().1.is_some());
+
+    let reply = daemon.unwatch_sandbox(77, 9);
+    assert!(matches!(reply, yori_proto::ServerMsg::Sandbox { id: 9, reply: yori_proto::sandbox::Reply::Unwatched }));
+    assert!(daemon.sandbox.watchers.lock().unwrap().is_empty());
+    assert!(daemon.sandbox.observer.lock().unwrap().1.is_none());
+    let _ = std::fs::remove_dir_all(&root);
+}

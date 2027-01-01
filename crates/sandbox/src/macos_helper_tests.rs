@@ -514,3 +514,42 @@ fn status_for_lock_state_detects_live_socket_without_vm_lock() {
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+#[cfg(unix)]
+#[test]
+fn rollback_legacy_cache_isolation_and_launch_output_preflight_enforce_safety() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = std::env::temp_dir().join(format!("yori-sb-c72-guards-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let active = root.join("inst/active.json");
+    fs::create_dir_all(active.parent().unwrap()).unwrap();
+    fs::write(&active, b"{\"new\":true}").unwrap();
+    crate::paths::rollback_active_state_file(&active, Some(b"{\"old\":true}")).unwrap();
+    assert_eq!(fs::read(&active).unwrap(), b"{\"old\":true}");
+    assert_eq!(fs::metadata(&active).unwrap().permissions().mode() & 0o777, 0o600);
+    crate::paths::rollback_active_state_file(&active, None).unwrap();
+    assert!(!active.exists());
+
+    // Scratch YORI_HOME with legacy_app_home pointing at real ~/.yori must not touch real image cache.
+    let real_yori = root.join(".yori");
+    fs::create_dir_all(real_yori.join("sandbox/images/debian-arm64")).unwrap();
+    let scratch = crate::SandboxPaths::for_daemon(
+        root.join("scratch-home"),
+        Some(real_yori.clone()),
+        None,
+        Some(root.clone()),
+        None,
+    );
+    assert!(scratch.legacy_image_dir().is_none(), "scratch home must not use ~/.yori as legacy image cache");
+    assert!(scratch.ensure_not_real_user_image_cache(&real_yori.join("sandbox/images/debian-arm64")).is_err());
+
+    // Read-only launch preflight must reject symlinked startup.err and directory launch.json before stopping VM.
+    let inst = root.join("gen-1");
+    fs::create_dir_all(&inst).unwrap();
+    std::os::unix::fs::symlink(root.join("outside.log"), inst.join("startup.err")).unwrap();
+    assert!(crate::image::validate_launch_paths_readonly(&inst, None).is_err());
+    fs::remove_file(inst.join("startup.err")).unwrap();
+    fs::create_dir_all(inst.join("launch.json")).unwrap();
+    assert!(crate::image::validate_launch_paths_readonly(&inst, None).is_err());
+    let _ = fs::remove_dir_all(&root);
+}

@@ -449,3 +449,24 @@ async fn add_mount_validates_expected_generation() {
         "SaveConfig removing mounts during Resetting must remain allowed, got {save_rm:?}"
     );
 }
+
+#[tokio::test]
+async fn unwatch_stops_pushed_sandbox_state_updates_without_closing_connection() {
+    let home = Scratch::new();
+    let daemon = daemon_in(&home).await;
+    let mut owner = One::let_in_listing(&daemon, LetIn::Granted(Grant::Machine), 1 << 20, &SANDBOX).await;
+    let mut watcher = One::let_in_listing(&daemon, LetIn::Granted(Grant::Machine), 1 << 20, &SANDBOX).await;
+    assert!(matches!(ask(&mut watcher, Ask::Watch).await, ServerMsg::Sandbox { reply: Reply::State(_), .. }));
+    assert!(matches!(ask(&mut watcher, Ask::Unwatch).await, ServerMsg::Sandbox { reply: Reply::Unwatched, .. }));
+    let patch = yori_proto::sandbox::ConfigPatch { name: Some("After Unwatch".into()), ..Default::default() };
+    assert!(matches!(
+        ask(&mut owner, Ask::PatchConfig(patch)).await,
+        ServerMsg::Sandbox { reply: Reply::State(_), .. }
+    ));
+    // Watcher remains connected and can re-subscribe, receiving the updated name only on demand.
+    let rewatched = ask(&mut watcher, Ask::Watch).await;
+    assert!(matches!(
+        rewatched,
+        ServerMsg::Sandbox { reply: Reply::State(ref s), .. } if s.config.name == "After Unwatch"
+    ));
+}

@@ -23,6 +23,7 @@ pub(super) const AREA: Area = Area {
 fn asked(id: u64, case: ToDaemon) -> Taken<ClientMsg, ToDaemon> {
     let ask = match case {
         ToDaemon::WatchSandbox(_) => Ok(Ask::Watch),
+        ToDaemon::UnwatchSandbox(_) => Ok(Ask::Unwatch),
         ToDaemon::SandboxSaveConfig(s) => {
             s.config.context("missing sandbox config").and_then(config_of).map(Ask::SaveConfig)
         }
@@ -53,6 +54,7 @@ fn ask(msg: &ClientMsg) -> Option<ToDaemon> {
     let ClientMsg::Sandbox { ask, .. } = msg else { return None };
     Some(match ask {
         Ask::Watch => ToDaemon::WatchSandbox(wire::WatchSandbox {}),
+        Ask::Unwatch => ToDaemon::UnwatchSandbox(wire::UnwatchSandbox {}),
         Ask::SaveConfig(cfg) => ToDaemon::SandboxSaveConfig(wire::SandboxSaveConfig { config: Some(wire_config(cfg)) }),
         Ask::PatchConfig(patch) => ToDaemon::SandboxPatchConfig(wire_patch(patch)),
         Ask::Action { kind, expected_generation, all_generations } => ToDaemon::SandboxAction(wire::SandboxAction {
@@ -84,6 +86,7 @@ fn told(id: u64, case: FromDaemon) -> Taken<ServerMsg, FromDaemon> {
         FromDaemon::SandboxState(s) => state_of(s).map(|s| Reply::State(Box::new(s))),
         FromDaemon::SandboxAccepted(a) => Ok(Reply::Accepted { operation_id: a.operation_id }),
         FromDaemon::SandboxCloned(c) => Ok(Reply::Cloned { guest_path: c.guest_path, method: c.method }),
+        FromDaemon::SandboxUnwatched(_) => Ok(Reply::Unwatched),
         other => return Taken::Not(other),
     };
     Taken::Mine(reply.map(|reply| ServerMsg::Sandbox { id, reply }))
@@ -99,6 +102,7 @@ fn tell(msg: &ServerMsg) -> Option<FromDaemon> {
         Reply::Cloned { guest_path, method } => {
             FromDaemon::SandboxCloned(wire::SandboxCloned { guest_path: guest_path.clone(), method: method.clone() })
         }
+        Reply::Unwatched => FromDaemon::SandboxUnwatched(wire::SandboxUnwatched {}),
     })
 }
 

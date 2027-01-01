@@ -56,9 +56,12 @@ impl SandboxPaths {
         self.legacy_app_home.as_ref().map(|d| d.join("sandbox").join("default"))
     }
 
-    /// Optional legacy v0.2.x base image directory (`YORI_APP_HOME/sandbox/images/debian-arm64`).
+    /// Optional legacy v0.2.x base image directory (`YORI_APP_HOME/sandbox/images/debian-arm64`),
+    /// omitted when a scratch `YORI_HOME` would point into the real user's image cache.
     pub fn legacy_image_dir(&self) -> Option<PathBuf> {
-        self.legacy_app_home.as_ref().map(|d| d.join("sandbox").join("images").join("debian-arm64"))
+        let dir = self.legacy_app_home.as_ref()?.join("sandbox").join("images").join("debian-arm64");
+        self.ensure_not_real_user_image_cache(&dir).ok()?;
+        Some(dir)
     }
 
     /// Base Linux image directory (`YORI_HOME/sandbox/images/debian-arm64`),
@@ -83,7 +86,7 @@ impl SandboxPaths {
         self.ensure_not_real_user_image_cache(&image_dir)
     }
 
-    fn ensure_not_real_user_image_cache(&self, image_dir: &Path) -> Result<(), SandboxError> {
+    pub(crate) fn ensure_not_real_user_image_cache(&self, image_dir: &Path) -> Result<(), SandboxError> {
         let Some(user_home) = self.user_home.as_deref() else { return Ok(()) };
         if crate::path_identity::paths_same_by_identity(&self.yori_home, &user_home.join(".yori")) {
             return Ok(());
@@ -200,6 +203,23 @@ pub(crate) fn atomic_write_private(path: &Path, bytes: &[u8]) -> Result<(), Sand
         let _ = fs::remove_file(&tmp);
         SandboxError::Io(format!("rename to {}: {e}", path.display()))
     })?;
+    if let Some(parent) = path.parent() {
+        sync_dir(parent)?;
+    }
+    Ok(())
+}
+
+/// Durably roll back `active.json` to `prev` (`0600`, fsynced rename + parent
+/// dir sync) or remove it and sync the parent directory when it did not exist.
+pub fn rollback_active_state_file(path: &Path, prev: Option<&[u8]>) -> Result<(), SandboxError> {
+    if let Some(bytes) = prev {
+        return atomic_write_private(path, bytes);
+    }
+    match fs::remove_file(path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(SandboxError::Io(format!("remove {}: {e}", path.display()))),
+    }
     if let Some(parent) = path.parent() {
         sync_dir(parent)?;
     }

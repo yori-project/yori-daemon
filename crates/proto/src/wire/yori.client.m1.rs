@@ -6852,7 +6852,7 @@ impl ::prost::Name for SetHomeRelay {
     }
 }
 /// Answered `SandboxState`, and pushed `SandboxState` again with id 0 on each
-/// state or progress change until the connection ends.
+/// state or progress change until `UnwatchSandbox` or the connection ends.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct WatchSandbox {}
 impl ::prost::Name for WatchSandbox {
@@ -6863,6 +6863,19 @@ impl ::prost::Name for WatchSandbox {
     }
     fn type_url() -> ::prost::alloc::string::String {
         "/yori.client.m1.WatchSandbox".into()
+    }
+}
+/// Stop pushing `SandboxState` updates on this connection; answered `SandboxUnwatched`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct UnwatchSandbox {}
+impl ::prost::Name for UnwatchSandbox {
+    const NAME: &'static str = "UnwatchSandbox";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.UnwatchSandbox".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.UnwatchSandbox".into()
     }
 }
 /// Validate and persist desired sandbox configuration; answered `SandboxState`.
@@ -7030,6 +7043,18 @@ impl ::prost::Name for SandboxCloned {
     }
     fn type_url() -> ::prost::alloc::string::String {
         "/yori.client.m1.SandboxCloned".into()
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SandboxUnwatched {}
+impl ::prost::Name for SandboxUnwatched {
+    const NAME: &'static str = "SandboxUnwatched";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SandboxUnwatched".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SandboxUnwatched".into()
     }
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -9922,7 +9947,7 @@ pub struct ToDaemon {
     pub id: u64,
     #[prost(
         oneof = "to_daemon::Message",
-        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 327, 326, 360, 361, 362, 410, 460, 461, 510, 511, 512, 513, 514, 515, 560, 561, 562, 610, 611, 612, 613, 660, 661, 662, 710, 711, 712, 760, 761, 762, 763, 764, 765, 766"
+        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 327, 326, 360, 361, 362, 410, 460, 461, 510, 511, 512, 513, 514, 515, 560, 561, 562, 610, 611, 612, 613, 660, 661, 662, 710, 711, 712, 760, 761, 762, 763, 764, 765, 766, 767"
     )]
     pub message: ::core::option::Option<to_daemon::Message>,
 }
@@ -10199,6 +10224,8 @@ pub mod to_daemon {
         SandboxCloneProject(super::SandboxCloneProject),
         #[prost(message, tag = "766")]
         SandboxPatchConfig(super::SandboxPatchConfig),
+        #[prost(message, tag = "767")]
+        UnwatchSandbox(super::UnwatchSandbox),
     }
 }
 impl ::prost::Name for ToDaemon {
@@ -10221,7 +10248,7 @@ pub struct FromDaemon {
     pub id: u64,
     #[prost(
         oneof = "from_daemon::Message",
-        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 160, 210, 211, 260, 261, 262, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329, 360, 361, 362, 410, 420, 421, 422, 423, 424, 425, 426, 427, 460, 461, 510, 511, 512, 513, 514, 515, 560, 561, 562, 610, 611, 612, 660, 661, 662, 710, 711, 760, 761, 762"
+        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 160, 210, 211, 260, 261, 262, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329, 360, 361, 362, 410, 420, 421, 422, 423, 424, 425, 426, 427, 460, 461, 510, 511, 512, 513, 514, 515, 560, 561, 562, 610, 611, 612, 660, 661, 662, 710, 711, 760, 761, 762, 763"
     )]
     pub message: ::core::option::Option<from_daemon::Message>,
 }
@@ -10519,6 +10546,8 @@ pub mod from_daemon {
         SandboxAccepted(super::SandboxAccepted),
         #[prost(message, tag = "762")]
         SandboxCloned(super::SandboxCloned),
+        #[prost(message, tag = "763")]
+        SandboxUnwatched(super::SandboxUnwatched),
     }
 }
 impl ::prost::Name for FromDaemon {

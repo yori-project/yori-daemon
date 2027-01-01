@@ -35,9 +35,16 @@ impl Daemon {
         });
     }
 
-    /// Poll supervisor health off async threads while watchers are active OR
-    /// startup adoption/authentication is still completing, so crashes and
-    /// delayed boot adoption are tracked without requiring an attached UI.
+    pub(super) fn unwatch_sandbox(&self, conn_id: u64, id: u64) -> ServerMsg {
+        self.sandbox.watchers.lock().unwrap().remove(&conn_id);
+        let mut slot = self.sandbox.observer.lock().unwrap();
+        if !self.observer_should_run() {
+            slot.1 = None;
+        }
+        ServerMsg::Sandbox { id, reply: Reply::Unwatched }
+    }
+
+    /// Poll supervisor health while watchers or startup adoption need it.
     pub(super) fn ensure_supervisor_observer(&self) {
         let mut slot = self.sandbox.observer.lock().unwrap();
         if slot.1.is_some() || !self.observer_should_run() {

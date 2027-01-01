@@ -1002,6 +1002,47 @@ class StagedArchiveCloneTests(unittest.TestCase):
             self.assertFalse(linked["check_for_updates"])
             self.assertEqual(linked["network"]["port"], 4710)
 
+    def test_git_checkout_batches_large_repos_and_bisects_on_fsize(self):
+        import signal
+        import types
+        from unittest import mock
+        import yori_sandbox_git as git_mod
+
+        # 20,000 small files pack into ceil(20000 / 8192) == 3 batches (not 313).
+        entries = [(512, f"f{i}.txt".encode()) for i in range(20000)]
+        batches, idx = 0, 0
+        while idx < len(entries):
+            batch, idx = git_mod._next_checkout_batch(entries, idx, 2 * 1024 * 1024 * 1024)
+            self.assertGreater(len(batch), 0)
+            batches += 1
+        self.assertEqual(batches, 3)
+
+        # Bisection isolates a single expanding file in O(log N) calls instead of N calls.
+        calls: list[list[bytes]] = []
+
+        def fake_checkout(_staging_fd, batch, _run, _cap, _dl):
+            calls.append(list(batch))
+            if b"bad.txt" in batch and len(batch) > 1:
+                return types.SimpleNamespace(returncode=-signal.SIGXFSZ, stderr=b"File too large")
+            return types.SimpleNamespace(returncode=0, stderr=b"")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = os.path.join(tmp, "project")
+            os.makedirs(proj)
+            pfd = os.open(proj, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                batch = [f"ok{i}.txt".encode() for i in range(15)] + [b"bad.txt"]
+                with mock.patch.object(git_mod, "_run_checkout_index", side_effect=fake_checkout), mock.patch.object(
+                    git_mod, "_batch_written_bytes", return_value=10
+                ):
+                    used, err = git_mod._materialize_batch((pfd, pfd), batch, lambda *_: None, 0, (1024 * 1024, 9e9))
+                self.assertIsNone(err)
+                self.assertEqual(used, 50)
+                # 16 files -> root fail + 4 bisections = 9 calls total (far fewer than 17 one-by-one).
+                self.assertEqual(len(calls), 9)
+            finally:
+                os.close(pfd)
+
 
 if __name__ == "__main__":
     unittest.main()

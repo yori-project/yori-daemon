@@ -4,10 +4,10 @@
 #[path = "sandbox_session.rs"]
 mod session;
 
-pub use session::SandboxSession;
+pub use session::{SandboxNews, SandboxSession};
 
 use super::{Core, Link, speech::Speech};
-use crate::{Client, Error, Runtime, peer_text};
+use crate::{Client, Error, peer_text};
 use std::sync::{Arc, Mutex, Weak};
 use tokio::sync::watch;
 use yori_net::name::shown_lines;
@@ -28,11 +28,16 @@ pub(super) enum WatchItem {
 pub(super) struct Told {
     tx: watch::Sender<Option<WatchItem>>,
     rev: Mutex<(Weak<Link>, u64, u64)>,
+    watch_gate: tokio::sync::Mutex<()>,
 }
 
 impl Default for Told {
     fn default() -> Self {
-        Self { tx: watch::channel(None).0, rev: Mutex::new((Weak::new(), 0, 0)) }
+        Self {
+            tx: watch::channel(None).0,
+            rev: Mutex::new((Weak::new(), 0, 0)),
+            watch_gate: tokio::sync::Mutex::new(()),
+        }
     }
 }
 
@@ -79,7 +84,7 @@ impl Client {
                 Ok::<_, Error>(Arc::downgrade(&link))
             })
             .await??;
-        Ok(SandboxNews { told, read_one: false, core: self.core.clone(), link, runtime: self.runtime.clone() })
+        Ok(SandboxNews::new(told, self.core.clone(), link, self.runtime.clone()))
     }
 
     /// Validate and persist desired sandbox configuration, returning the
@@ -209,54 +214,6 @@ impl Client {
     }
 }
 
-/// Live stream of sandbox state snapshots, always delivering the latest.
-pub struct SandboxNews {
-    told: watch::Receiver<Option<WatchItem>>,
-    read_one: bool,
-    core: Arc<Core>,
-    link: Weak<Link>,
-    runtime: Arc<Runtime>,
-}
-
-impl SandboxNews {
-    /// Connection-pinned RPC handle bound to the exact daemon connection that
-    /// opened this watch stream. Mutations dispatched through this handle fail
-    /// with [`Error::Disconnected`] if the client has reconnected.
-    pub fn session(&self) -> SandboxSession {
-        SandboxSession { core: self.core.clone(), link: self.link.clone(), runtime: self.runtime.clone() }
-    }
-
-    /// The next snapshot not yet read, immediately if one is already waiting.
-    /// Returns `None` once the client closes or watch restoration fails.
-    pub async fn next(&mut self) -> Option<Arc<State>> {
-        self.next_or_err().await.ok().flatten()
-    }
-
-    /// Like [`Self::next`], but propagates watch-resubscription failures (such
-    /// as reconnecting to an older daemon without sandbox support) instead of
-    /// silently closing the stream.
-    pub async fn next_or_err(&mut self) -> Result<Option<Arc<State>>, Error> {
-        loop {
-            if self.read_one {
-                if matches!(self.told.borrow().as_ref(), Some(WatchItem::Closed)) {
-                    return Ok(None);
-                }
-                if self.told.changed().await.is_err() {
-                    return Ok(None);
-                }
-            }
-            self.read_one = true;
-            match self.told.borrow_and_update().clone() {
-                Some(WatchItem::State(state)) => return Ok(Some(state)),
-                Some(WatchItem::Unsupported(why)) => return Err(Error::Unsupported(why)),
-                Some(WatchItem::Failed(why)) => return Err(Error::Refused(why)),
-                Some(WatchItem::Closed) => return Ok(None),
-                None => {}
-            }
-        }
-    }
-}
-
 impl Link {
     pub(super) fn can_sandbox(&self) -> bool {
         matches!(self.speech, Speech::One) && self.capabilities.iter().any(|c| c == capability::SANDBOX)
@@ -276,12 +233,32 @@ impl Core {
     }
 
     async fn watch_sandbox(&self, link: &Arc<Link>) -> Result<(), Error> {
+        let _gate = self.news.sandbox.watch_gate.lock().await;
+        if self.news.sandbox.receiver_count() == 0 {
+            return Ok(());
+        }
         match self.ask_sandbox(link, Ask::Watch).await? {
             ServerMsg::Sandbox { reply: Reply::State(state), .. } => {
+                if self.news.sandbox.receiver_count() == 0 {
+                    let _ = self.ask_sandbox(link, Ask::Unwatch).await;
+                    return Ok(());
+                }
                 self.sandbox_told(link, *state);
                 Ok(())
             }
             other => Err(unexpected(other)),
+        }
+    }
+
+    pub(super) async fn unwatch_sandbox_if_unused(&self) {
+        let _gate = self.news.sandbox.watch_gate.lock().await;
+        if self.news.sandbox.receiver_count() > 0 {
+            return;
+        }
+        if let Ok(link) = self.current()
+            && link.can_sandbox()
+        {
+            let _ = self.ask_sandbox(&link, Ask::Unwatch).await;
         }
     }
 

@@ -264,6 +264,7 @@ impl Daemon {
     async fn dispatch_sandbox_ask(&self, conn: &Conn, id: u64, ask: Ask) -> Result<Option<ServerMsg>> {
         match ask {
             Ask::Watch => self.handle_watch_sandbox(conn, id).await.map(Some),
+            Ask::Unwatch => Ok(Some(self.unwatch_sandbox(conn.id, id))),
             Ask::SaveConfig(cfg) => self.handle_save_config(id, cfg).await.map(Some),
             Ask::PatchConfig(patch) => self.handle_patch_config(id, patch).await.map(Some),
             Ask::AddMount { host_path, expected_generation } => {
@@ -355,9 +356,7 @@ impl Daemon {
                     let _ = tx.send(Ok(op_id));
                     me.run_sandbox_action(guard, op_id, kind, scope).await;
                 }
-                Err(err) => {
-                    let _ = tx.send(Err(err));
-                }
+                Err(err) => _ = tx.send(Err(err)),
             }
         });
         rx.await.map_err(|_| anyhow::anyhow!("sandbox operation worker exited unexpectedly"))?

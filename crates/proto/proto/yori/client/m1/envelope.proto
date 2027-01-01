@@ -213,6 +213,7 @@ message ToDaemon {
     SandboxRemoveMount sandbox_remove_mount = 764;
     SandboxCloneProject sandbox_clone_project = 765;
     SandboxPatchConfig sandbox_patch_config = 766;
+    UnwatchSandbox unwatch_sandbox = 767;
   }
 }
 
@@ -392,5 +393,6 @@ message FromDaemon {
     SandboxState sandbox_state = 760;
     SandboxAccepted sandbox_accepted = 761;
     SandboxCloned sandbox_cloned = 762;
+    SandboxUnwatched sandbox_unwatched = 763;
   }
 }

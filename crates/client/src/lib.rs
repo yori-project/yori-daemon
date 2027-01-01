@@ -209,6 +209,13 @@ impl Runtime {
         let rt = self.rt.as_ref().ok_or(Error::Closed)?;
         rt.spawn(f).await.map_err(|_| Error::Closed)
     }
+
+    /// Fire-and-forget a cleanup future on the client's runtime (no-op if closed).
+    fn spawn_detached(&self, f: impl Future<Output = ()> + Send + 'static) {
+        if let Some(rt) = self.rt.as_ref() {
+            rt.spawn(f);
+        }
+    }
 }
 
 impl Drop for Runtime {

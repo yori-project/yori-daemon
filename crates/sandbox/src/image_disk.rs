@@ -84,8 +84,9 @@ pub fn check_existing_disk_size(disk_path: &Path, disk_gib: u64) -> Result<(), S
     Ok(())
 }
 
-/// Validate `disk.img`, `boot/`, and `seed/` inside `instance_dir` without
-/// mutating disk state (used by Start and Restart preflights before stopping).
+/// Validate `disk.img`, `boot/`, supervisor output files, and `seed/` inside
+/// `instance_dir` without mutating disk state (used by Start and Restart
+/// preflights before stopping a running VM).
 pub fn validate_launch_paths_readonly(instance_dir: &Path, disk_gib: Option<u64>) -> Result<(), SandboxError> {
     let disk = SandboxPaths::disk_image_in(instance_dir);
     match disk_gib {
@@ -95,7 +96,22 @@ pub fn validate_launch_paths_readonly(instance_dir: &Path, disk_gib: Option<u64>
         }
     }
     validate_boot_dir_readonly(instance_dir)?;
+    for name in ["launch.json", "startup.err", "console.log"] {
+        ensure_regular_or_missing_launch_file(&instance_dir.join(name))?;
+    }
     crate::seed::validate_seed_dir_readonly(&SandboxPaths::seed_dir_in(instance_dir))
+}
+
+fn ensure_regular_or_missing_launch_file(path: &Path) -> Result<(), SandboxError> {
+    match fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_file() => Ok(()),
+        Ok(_) => Err(SandboxError::Config(format!(
+            "refusing to write non-regular or symlinked sandbox launch file {}",
+            path.display()
+        ))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(SandboxError::Io(format!("inspect {}: {e}", path.display()))),
+    }
 }
 
 /// Non-mutating check that `instance_dir/boot` (if present) and its kernel/initrd

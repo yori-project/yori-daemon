@@ -11,6 +11,8 @@ pub const MAX_PROBLEMS: usize = 64;
 pub enum Ask {
     /// Current sandbox state, and pushed updates on every change.
     Watch,
+    /// Stop pushing sandbox state updates on this connection.
+    Unwatch,
     /// Validate and persist desired sandbox configuration.
     SaveConfig(Config),
     /// Atomically apply a partial configuration patch under the daemon's lock.
@@ -43,6 +45,8 @@ pub enum Reply {
     Accepted { operation_id: u64 },
     /// Answered to `CloneProject`.
     Cloned { guest_path: String, method: String },
+    /// Answered to `Unwatch`.
+    Unwatched,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

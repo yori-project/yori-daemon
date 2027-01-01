@@ -189,7 +189,11 @@ fn save_reservation_checked(
     kind: yori_sandbox::OperationKind,
 ) -> Result<()> {
     let path = m.paths().active_state_file();
-    let prev = std::fs::read(&path).ok();
+    let prev = match std::fs::read(&path) {
+        Ok(bytes) => Some(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => bail!("read {} before reservation: {e}", path.display()),
+    };
     let Err(err) = d.sandbox.commit_disk_if_unsealed(|| m.save_active_state(active).map_err(anyhow::Error::from))
     else {
         return Ok(());
@@ -198,28 +202,20 @@ fn save_reservation_checked(
     if !has_op() {
         return Err(err);
     }
-    let _ = d.sandbox.commit_disk_if_unsealed(|| rollback_active_file(&path, prev.as_deref()));
+    let rollback = d.sandbox.commit_disk_if_unsealed(|| {
+        yori_sandbox::paths::rollback_active_state_file(&path, prev.as_deref()).map_err(anyhow::Error::from)
+    });
     if has_op() {
         crate::log::log!(d.config.log, "yori: sandbox reservation published despite sync error: {err:#}");
         return Ok(());
     }
+    if let Err(rb_err) = rollback {
+        let why = format!("failed to durably roll back sandbox reservation: {rb_err:#}");
+        crate::log::log!(d.config.log, "yori: {why}");
+        d.sandbox.state.lock().unwrap().persist_failure = Some(why);
+        d.sandbox.tell();
+    }
     Err(err)
-}
-
-fn rollback_active_file(path: &std::path::Path, prev: Option<&[u8]>) -> Result<()> {
-    let Some(bytes) = prev else {
-        return match std::fs::remove_file(path) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(e.into()),
-        };
-    };
-    let tmp = path.with_extension(format!("rollback.{}.tmp", std::process::id()));
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        e.into()
-    })
 }
 
 /// Verify an interrupted `LifecycleIntent::Resetting` against persisted generation/identity evidence.

@@ -20,6 +20,7 @@ pub(super) fn requests() -> Vec<ClientMsg> {
     };
     let mut asks = vec![
         Ask::Watch,
+        Ask::Unwatch,
         Ask::SaveConfig(config),
         Ask::PatchConfig(ConfigPatch {
             enabled: Some(true),
@@ -154,5 +155,6 @@ pub(super) fn told() -> Vec<ServerMsg> {
     }
     replies.push(Reply::Accepted { operation_id: 7 });
     replies.push(Reply::Cloned { guest_path: "/home/yori/work/app".into(), method: "tar".into() });
+    replies.push(Reply::Unwatched);
     replies.into_iter().map(|reply| ServerMsg::Sandbox { id: 9, reply }).collect()
 }

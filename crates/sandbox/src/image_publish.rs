@@ -56,7 +56,7 @@ pub(crate) fn resolve_base_image_cached_with_policy(
     if let Some(pre) = preverified
         && image_layout_usable(pre, allow_unsigned, ctx.prefer_telemetry)
     {
-        let legacy_lock = lock_legacy_if_backing(&image_dir, pre, ctx.cancelled)?;
+        let legacy_lock = lock_legacy_if_backing(ctx.paths, &image_dir, pre, ctx.cancelled)?;
         let hit = ctx.cache.lock().unwrap().as_ref().filter(|snap| snap.matches_disk(pre, allow_unsigned)).cloned();
         if let Some(snapshot) = hit {
             if legacy_lock.is_none() {
@@ -109,7 +109,7 @@ fn try_resolve_legacy_base_image(
     if !legacy_cache_present(&legacy) {
         return Ok(None);
     }
-    let legacy_lock = lock_legacy_dir(primary_dir, &legacy, cancelled)?;
+    let legacy_lock = lock_legacy_dir(paths, primary_dir, &legacy, cancelled)?;
     match inspect_base_image_verified(&legacy, allow_unsigned) {
         VerifiedImageStatus::Ready(snapshot)
             if image_layout_usable(&snapshot.layout, allow_unsigned, prefer_telemetry) =>
@@ -133,10 +133,12 @@ pub(crate) fn image_layout_usable(layout: &BaseImageLayout, allow_unsigned: bool
 }
 
 fn lock_legacy_dir(
+    paths: &SandboxPaths,
     primary: &Path,
     legacy: &Path,
     cancelled: &AtomicBool,
 ) -> Result<Option<ImageCacheLock>, SandboxError> {
+    paths.ensure_not_real_user_image_cache(legacy)?;
     if same_parent_dir(primary, legacy) {
         return Ok(None);
     }
@@ -146,12 +148,13 @@ fn lock_legacy_dir(
 }
 
 fn lock_legacy_if_backing(
+    paths: &SandboxPaths,
     primary: &Path,
     pre: &BaseImageLayout,
     cancelled: &AtomicBool,
 ) -> Result<Option<ImageCacheLock>, SandboxError> {
     let Some(pre_dir) = pre.kernel.parent() else { return Ok(None) };
-    lock_legacy_dir(primary, pre_dir, cancelled)
+    lock_legacy_dir(paths, primary, pre_dir, cancelled)
 }
 
 fn same_parent_dir(a: &Path, b: &Path) -> bool {

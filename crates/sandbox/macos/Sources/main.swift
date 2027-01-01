@@ -309,7 +309,11 @@ struct YoriVmMain {
         try? FileManager.default.removeItem(at: mountTmp)
         try! FileManager.default.createDirectory(at: mountDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: mountTmp) }
-        let canonDir = mountDir.standardizedFileURL.resolvingSymlinksInPath().path
+        guard let realPtr = Darwin.realpath(mountDir.path, nil) else {
+            fatalError("realpath failed for pinned mount temp dir")
+        }
+        let canonDir = String(cString: realPtr)
+        Darwin.free(realPtr)
         var st = Darwin.stat()
         check(Darwin.lstat(canonDir, &st) == 0, "lstat pinned mount temp dir must succeed")
         let mSpec = MountSpec(host_path: canonDir, guest_name: "proj", host_dev: UInt64(UInt32(bitPattern: st.st_dev)), host_ino: UInt64(st.st_ino))
