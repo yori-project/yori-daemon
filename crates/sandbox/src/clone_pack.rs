@@ -11,7 +11,7 @@ use crate::clone_git::{
 use crate::clone_stream::{StreamBounds, scan_command_stdout_bounded, stream_command_bounded};
 use crate::provider::SandboxError;
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -327,6 +327,7 @@ fn reject_gitlinks(
         (&["ls-tree", "-r", "-z", "HEAD"], scan_for_gitlink_mode),
         (&["ls-files", "--stage", "-z"], scan_for_gitlink_mode),
         (&["ls-files", "-v", "-z"], scan_for_hidden_index_flags),
+        (&["for-each-ref", "--count=1", "refs/replace"], scan_for_replace_refs),
     ];
     for &(args, scanner) in checks {
         let mut cmd = Command::new("git");
@@ -337,23 +338,29 @@ fn reject_gitlinks(
     }
     Ok(())
 }
-
 fn scan_for_gitlink_mode(stdout: &mut std::process::ChildStdout, host_folder: &Path) -> Result<(), SandboxError> {
     let mut reader = BufReader::new(stdout);
     let mut entry = Vec::new();
-    loop {
-        entry.clear();
-        let n = reader.read_until(0, &mut entry).map_err(|e| SandboxError::Io(format!("read git tree: {e}")))?;
-        if n == 0 {
-            return Ok(());
-        }
+    while reader.read_until(0, &mut entry).map_err(|e| SandboxError::Io(format!("read git tree: {e}")))? > 0 {
         if entry.starts_with(b"160000 ") {
             return Err(SandboxError::Config(format!(
                 "repository '{}' contains an embedded Git repository (gitlink) that git bundle cannot clone; mount the folder instead",
                 host_folder.display()
             )));
         }
+        entry.clear();
     }
+    Ok(())
+}
+fn scan_for_replace_refs(stdout: &mut std::process::ChildStdout, host_folder: &Path) -> Result<(), SandboxError> {
+    let mut byte = [0u8; 1];
+    if stdout.read(&mut byte).map_err(|e| SandboxError::Io(format!("read git replace refs: {e}")))? > 0 {
+        return Err(SandboxError::Config(format!(
+            "repository '{}' uses Git replacement refs (refs/replace) that git bundle cannot clone safely; mount the folder instead",
+            host_folder.display()
+        )));
+    }
+    Ok(())
 }
 
 fn reject_dirty_git_worktree(

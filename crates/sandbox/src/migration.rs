@@ -16,6 +16,7 @@ pub fn inspect_active_state(
     paths: &SandboxPaths,
     is_legacy_live: impl Fn(&Path) -> bool,
 ) -> Result<ActiveState, SandboxError> {
+    crate::reset_fs::ensure_unredirected_native_root(paths)?;
     let active_path = paths.active_state_file();
     if let Some(existing) = ActiveState::load(&active_path)? {
         validate_persisted_legacy_dir(&existing, paths)?;
@@ -62,6 +63,7 @@ pub fn ensure_migrated_state(
     paths: &SandboxPaths,
     is_legacy_live: impl Fn(&Path) -> bool,
 ) -> Result<ActiveState, SandboxError> {
+    crate::reset_fs::ensure_unredirected_native_root(paths)?;
     let active_path = paths.active_state_file();
     if let Some(mut existing) = ActiveState::load(&active_path)? {
         validate_persisted_legacy_dir(&existing, paths)?;

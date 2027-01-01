@@ -192,7 +192,7 @@ pub(crate) fn is_terminated(pid: Option<u32>, sock: &Path, dir: &Path) -> bool {
         #[cfg(not(unix))]
         let _ = p;
     }
-    send_request(sock, &ControlRequest::Status, Duration::from_millis(500)).is_err()
+    crate::reset_fs::probe_control_socket_dead(sock).unwrap_or(false)
 }
 
 /// Expected supervisor identity verified before sending `ControlRequest::Stop`.
@@ -202,7 +202,7 @@ pub(crate) struct StopTarget {
     pub allow_legacy_v1: bool,
 }
 
-fn verify_control_socket_path(sock: &Path) -> Result<bool, SandboxError> {
+pub(crate) fn verify_control_socket_path(sock: &Path) -> Result<bool, SandboxError> {
     match fs::symlink_metadata(sock) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(SandboxError::Io(format!("inspect control socket {}: {e}", sock.display()))),
@@ -237,23 +237,10 @@ fn reply_matches_stop_target(reply: &crate::protocol::ControlResponse, target: S
 
 fn ensure_unredirected_stop_dir(dir: &Path, allow_legacy_v1: bool) -> Result<bool, SandboxError> {
     if allow_legacy_v1 {
-        return crate::migration::ensure_unredirected_legacy_dir(dir);
+        crate::migration::ensure_unredirected_legacy_dir(dir)
+    } else {
+        crate::reset_fs::ensure_unredirected_native_gen_dir(dir)
     }
-    let meta = match fs::symlink_metadata(dir) {
-        Ok(m) => m,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(e) => return Err(SandboxError::Io(format!("inspect sandbox generation {}: {e}", dir.display()))),
-    };
-    if meta.file_type().is_symlink() {
-        return Err(SandboxError::RecoveryRequired(format!(
-            "refusing to stop symlinked sandbox generation directory {}",
-            dir.display()
-        )));
-    }
-    if !meta.file_type().is_dir() {
-        return Err(SandboxError::RecoveryRequired(format!("sandbox generation {} is not a directory", dir.display())));
-    }
-    Ok(true)
 }
 
 pub(crate) fn stop_supervisor_in(
@@ -267,11 +254,13 @@ pub(crate) fn stop_supervisor_in(
     let sock = SandboxPaths::control_socket_in(dir);
     let sock_present = verify_control_socket_path(&sock)?;
     match vm_lock_state_in(dir) {
+        VmLockState::Unlocked if !sock_present => return Ok(crate::provider::SandboxStatus::off()),
         VmLockState::Unlocked => {
-            if sock_present {
+            if crate::reset_fs::probe_control_socket_dead(&sock)? {
                 let _ = fs::remove_file(&sock);
+                return Ok(crate::provider::SandboxStatus::off());
             }
-            return Ok(crate::provider::SandboxStatus::off());
+            // Socket is still answering despite an unlocked/replaced vm.lock: fall through to Stop!
         }
         VmLockState::Unknown(why) => return Err(SandboxError::HelperFailed(format!("cannot verify vm.lock: {why}"))),
         VmLockState::Held if !sock_present => {

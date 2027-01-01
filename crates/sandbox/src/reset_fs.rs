@@ -6,9 +6,19 @@ use crate::provider::SandboxError;
 use std::fs;
 use std::path::Path;
 
-/// Acquire `vm.lock` non-blockingly and delete generation files.
+/// Acquire `vm.lock` non-blockingly and verify no live supervisor still answers on `control.sock`.
+pub(crate) fn acquire_idle_vm_lock(dir: &Path) -> Result<Option<crate::macos_locks::VmLockGuard>, SandboxError> {
+    let lock = crate::macos_locks::acquire_vm_lock_nonblocking_in(dir)?;
+    ensure_no_live_control_socket(dir)?;
+    Ok(lock)
+}
+
+/// Acquire `vm.lock` non-blockingly, verify no live control socket, and delete generation files.
 pub(crate) fn remove_generation_files(dir: &Path, is_legacy: bool) -> Result<(), SandboxError> {
-    let _vm_lock = crate::macos_locks::acquire_vm_lock_nonblocking_in(dir)?;
+    if !is_legacy && !ensure_unredirected_native_gen_dir(dir)? {
+        return Ok(());
+    }
+    let _vm_lock = acquire_idle_vm_lock(dir)?;
     clear_generation_dir(dir, is_legacy)
 }
 
@@ -29,7 +39,10 @@ pub(crate) fn remove_verified_generation_files(
     is_legacy: bool,
     policy: WipeIdentityPolicy<'_>,
 ) -> Result<(), SandboxError> {
-    let _vm_lock = crate::macos_locks::acquire_vm_lock_nonblocking_in(dir)?;
+    if !is_legacy && !ensure_unredirected_native_gen_dir(dir)? {
+        return Ok(());
+    }
+    let _vm_lock = acquire_idle_vm_lock(dir)?;
     verify_wipe_target_identity(dir, is_legacy, policy)?;
     clear_generation_dir(dir, is_legacy)
 }
@@ -104,18 +117,115 @@ pub(crate) fn clear_generation_dir(dir: &Path, is_legacy: bool) -> Result<(), Sa
 }
 
 fn remove_native_generation_dir(dir: &Path) -> Result<(), SandboxError> {
-    let meta = match fs::symlink_metadata(dir) {
+    if !ensure_unredirected_native_gen_dir(dir)? {
+        return Ok(());
+    }
+    fs::remove_dir_all(dir).map_err(|e| SandboxError::Io(format!("remove sandbox generation {}: {e}", dir.display())))
+}
+
+/// Verify that the native sandbox directory chain (`sandbox/`, `instances/`,
+/// `default/`) has no symlink components and never overlaps the real home from
+/// a scratch `YORI_HOME`.
+pub(crate) fn ensure_unredirected_native_root(paths: &crate::config::SandboxPaths) -> Result<(), SandboxError> {
+    let sandbox = paths.sandbox_root();
+    let instances = sandbox.join("instances");
+    let default_dir = paths.instance_root();
+    for (dir, label) in [
+        (&sandbox, "sandbox root"),
+        (&instances, "sandbox instances directory"),
+        (&default_dir, "sandbox instance directory"),
+    ] {
+        if !check_native_dir(dir, label)? {
+            break;
+        }
+    }
+    let Some(user_home) = paths.user_home.as_deref() else { return Ok(()) };
+    if crate::path_identity::paths_same_by_identity(&paths.yori_home, &user_home.join(".yori")) {
+        return Ok(());
+    }
+    let real_sandbox = user_home.join(".yori/sandbox");
+    if crate::path_identity::paths_overlap_by_identity(&sandbox, &real_sandbox)
+        || crate::path_identity::paths_overlap_by_identity(&default_dir, &real_sandbox)
+    {
+        return Err(SandboxError::Config(
+            "refusing to use sandbox directory resolving into the real ~/.yori/sandbox from a scratch YORI_HOME".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Verify that `dir` (and its `default`/`instances`/`sandbox` parents when
+/// present) are unredirected real directories. Returns `Ok(false)` when absent.
+pub(crate) fn ensure_unredirected_native_gen_dir(dir: &Path) -> Result<bool, SandboxError> {
+    let mut chain = Vec::with_capacity(4);
+    if let Some(default_dir) = dir.parent().filter(|p| p.file_name() == Some(std::ffi::OsStr::new("default"))) {
+        if let Some(instances) =
+            default_dir.parent().filter(|p| p.file_name() == Some(std::ffi::OsStr::new("instances")))
+        {
+            if let Some(sandbox) = instances.parent().filter(|p| p.file_name() == Some(std::ffi::OsStr::new("sandbox")))
+            {
+                chain.push((sandbox, "sandbox root"));
+            }
+            chain.push((instances, "sandbox instances directory"));
+        }
+        chain.push((default_dir, "sandbox instance directory"));
+    }
+    chain.push((dir, "sandbox generation directory"));
+    for (p, label) in chain {
+        if !check_native_dir(p, label)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn check_native_dir(path: &Path, label: &str) -> Result<bool, SandboxError> {
+    let meta = match fs::symlink_metadata(path) {
         Ok(m) => m,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(SandboxError::Io(format!("inspect sandbox generation {}: {e}", dir.display()))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(SandboxError::Io(format!("inspect {label} {}: {e}", path.display()))),
     };
     if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
         return Err(SandboxError::Config(format!(
-            "refusing to wipe symlinked or non-directory sandbox generation {}",
-            dir.display()
+            "refusing to use symlinked or non-directory {label} {}",
+            path.display()
         )));
     }
-    fs::remove_dir_all(dir).map_err(|e| SandboxError::Io(format!("remove sandbox generation {}: {e}", dir.display())))
+    Ok(true)
+}
+
+/// Return `Ok(true)` only when connecting to `sock` proves no supervisor is listening.
+pub(crate) fn probe_control_socket_dead(sock: &Path) -> Result<bool, SandboxError> {
+    #[cfg(unix)]
+    {
+        match std::os::unix::net::UnixStream::connect(sock) {
+            Ok(_) => Ok(false),
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound) => {
+                Ok(true)
+            }
+            Err(e) => Err(SandboxError::Io(format!("probe control socket {}: {e}", sock.display()))),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = sock;
+        Ok(true)
+    }
+}
+
+/// Fail closed if a live supervisor still answers on `control.sock` despite an unlocked `vm.lock`.
+pub(crate) fn ensure_no_live_control_socket(dir: &Path) -> Result<(), SandboxError> {
+    let sock = crate::config::SandboxPaths::control_socket_in(dir);
+    if !crate::macos_locks::verify_control_socket_path(&sock)? {
+        return Ok(());
+    }
+    if !probe_control_socket_dead(&sock)? {
+        return Err(SandboxError::RecoveryRequired(
+            "live sandbox supervisor is answering on control.sock while vm.lock is absent; stop sandbox before continuing"
+                .into(),
+        ));
+    }
+    Ok(())
 }
 
 fn clean_legacy_seed_dir(seed_dir: &Path) -> Result<(), SandboxError> {

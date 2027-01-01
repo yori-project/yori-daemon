@@ -374,7 +374,7 @@ impl MacOsVirtualizationProvider {
         validate_prospective_control_socket(&self.paths, state)?;
         let (generation, dir) = state.prepare_starting_generation(&self.paths)?;
         create_private_dir(&dir)?;
-        let vm_lock = crate::macos_locks::acquire_vm_lock_nonblocking_in(&dir)?;
+        let vm_lock = crate::reset_fs::acquire_idle_vm_lock(&dir)?;
         let target = LaunchTarget { dir: &dir, generation, config: req.config, host: req.host };
         let (helper, launch_path) = self.prepare_launch(target, req.base_image, on_progress)?;
         self.check_cancelled()?;

@@ -315,9 +315,24 @@ func writeAll(fd: Int32, bytes: [UInt8]) -> Bool {
     }
 }
 
-func writeAllPtr(fd: Int32, base: UnsafeRawPointer, count: Int) -> Bool {
+func writeAllPtr(
+    fd: Int32,
+    base: UnsafeRawPointer,
+    count: Int,
+    monotonicDeadline: TimeInterval? = nil
+) -> Bool {
     var offset = 0
     while offset < count {
+        if let deadline = monotonicDeadline {
+            let rem = deadline - ProcessInfo.processInfo.systemUptime
+            if rem <= 0 { return false }
+            let clamped = min(15.0, rem)
+            let sec = Int(floor(clamped))
+            var usec = Int32((clamped - Double(sec)) * 1_000_000.0)
+            if sec == 0 && usec < 50_000 { usec = 50_000 }
+            var tv = timeval(tv_sec: sec, tv_usec: usec)
+            _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        }
         let written = Darwin.write(fd, base.advanced(by: offset), count - offset)
         if written <= 0 {
             if errno == EINTR { continue }

@@ -1124,6 +1124,20 @@ async fn refresh_snapshot_reports_mount_problems_inline_and_inactive_watch_polls
     daemon.refresh_sandbox_snapshot(&mgr).await;
     assert!(!daemon.sandbox_snapshot().problems.is_empty(), "one-shot status must include missing-mount diagnostic");
 
+    // Scalar config patches (e.g. tightening network to offline) must still succeed with a missing mount.
+    daemon.sandbox.state.lock().unwrap().manager = Some(mgr.clone());
+    daemon
+        .handle_patch_config(
+            1,
+            yori_proto::sandbox::ConfigPatch {
+                network: Some(yori_proto::sandbox::NetworkMode::Offline),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("scalar config patch must succeed even when a mount folder is unavailable");
+    assert_eq!(daemon.sandbox_snapshot().config.network, yori_proto::sandbox::NetworkMode::Offline);
+
     // Inactive watched phases (Off/Error) must still poll periodically when a watcher is attached.
     daemon.sandbox.watchers.lock().unwrap().insert(1, crate::task_guard::TaskGuard::spawn(async {}));
     assert!(daemon.should_poll_supervisor(3));

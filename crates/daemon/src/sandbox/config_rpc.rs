@@ -38,7 +38,7 @@ impl Daemon {
         let mgr = self.sandbox_manager()?;
         let existing = self.load_latest_config_for_mutation(&mgr).await?;
         let next = convert::apply_config_patch(&existing, patch)?;
-        self.save_config_checked(&mgr, next).await?;
+        self.save_config_scalars_checked(&mgr, next).await?;
         Ok(ServerMsg::Sandbox { id, reply: Reply::State(Box::new(self.sandbox_snapshot())) })
     }
 

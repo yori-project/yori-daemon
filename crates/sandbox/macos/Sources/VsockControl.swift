@@ -188,19 +188,17 @@ final class VsockControlChannel: @unchecked Sendable {
 
         let initialRem = deadline.timeIntervalSinceNow
         guard initialRem > 0 else { return false }
-        setSendTimeout(fd: fd, seconds: max(1, min(15, Int(ceil(initialRem)))))
+        let monoDeadline = ProcessInfo.processInfo.systemUptime + initialRem
         let headerOk = headerData.withUnsafeBytes { raw in
-            writeAllPtr(fd: fd, base: raw.baseAddress!, count: headerData.count)
+            writeAllPtr(fd: fd, base: raw.baseAddress!, count: headerData.count, monotonicDeadline: monoDeadline)
         }
-        return headerOk && writeCloneChunks(fd: fd, file: file, fileSize: fileSize, deadline: deadline)
+        return headerOk && writeCloneChunks(fd: fd, file: file, fileSize: fileSize, monoDeadline: monoDeadline)
     }
 
-    private func writeCloneChunks(fd: Int32, file: FileHandle, fileSize: UInt64, deadline: Date) -> Bool {
+    private func writeCloneChunks(fd: Int32, file: FileHandle, fileSize: UInt64, monoDeadline: TimeInterval) -> Bool {
         var remaining = fileSize
         while remaining > 0 {
-            let rem = deadline.timeIntervalSinceNow
-            if rem <= 0 { return false }
-            setSendTimeout(fd: fd, seconds: max(1, min(15, Int(ceil(rem)))))
+            if ProcessInfo.processInfo.systemUptime >= monoDeadline { return false }
             let toRead = Int(min(remaining, 65_536))
             guard let chunk = try? file.read(upToCount: toRead),
                   !chunk.isEmpty,
@@ -208,7 +206,7 @@ final class VsockControlChannel: @unchecked Sendable {
                 return false
             }
             let sent = chunk.withUnsafeBytes { raw in
-                writeAllPtr(fd: fd, base: raw.baseAddress!, count: chunk.count)
+                writeAllPtr(fd: fd, base: raw.baseAddress!, count: chunk.count, monotonicDeadline: monoDeadline)
             }
             if !sent { return false }
             remaining -= UInt64(chunk.count)
@@ -313,11 +311,6 @@ final class VsockControlChannel: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return running && conn === managed
-    }
-
-    private func setSendTimeout(fd: Int32, seconds: Int) {
-        var tv = timeval(tv_sec: seconds, tv_usec: 0)
-        _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
     }
 
     private func pumpReads(managed: VsockManagedConn) {

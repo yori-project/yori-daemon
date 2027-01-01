@@ -379,3 +379,65 @@ fn package_host_project_exports_colliding_branch_and_tag_names_without_stash() {
     assert!(!heads.contains("refs/stash"), "stash must never be exported:\n{heads}");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn package_host_project_rejects_git_replace_refs() {
+    let root = std::env::temp_dir().join(format!("yori-sb-git-replace-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let (repo, staging) = (root.join("repo"), root.join("staging"));
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&staging).unwrap();
+    for args in [&["init", "-q", "-b", "main"][..], &["config", "user.email", "t@e"], &["config", "user.name", "T"]] {
+        assert!(Command::new("git").args(args).current_dir(&repo).status().unwrap().success());
+    }
+    fs::write(repo.join("f.txt"), "first\n").unwrap();
+    assert!(Command::new("git").args(["add", "."]).current_dir(&repo).status().unwrap().success());
+    assert!(Command::new("git").args(["commit", "-q", "-m", "c1"]).current_dir(&repo).status().unwrap().success());
+    let c1 =
+        String::from_utf8(Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&repo).output().unwrap().stdout)
+            .unwrap()
+            .trim()
+            .to_string();
+    fs::write(repo.join("f.txt"), "second\n").unwrap();
+    assert!(Command::new("git").args(["commit", "-aq", "-m", "c2"]).current_dir(&repo).status().unwrap().success());
+    assert!(Command::new("git").args(["replace", "HEAD", &c1]).current_dir(&repo).status().unwrap().success());
+    let canonical = fs::canonicalize(&repo).unwrap();
+    let dir_fd = open_verified_source_dir(&canonical).unwrap();
+    let err = package_host_project(
+        &dir_fd,
+        &canonical,
+        &staging,
+        "repo",
+        Duration::from_secs(30),
+        &Arc::new(AtomicBool::new(false)),
+    )
+    .expect_err("refs/replace must be refused");
+    assert!(err.to_string().contains("refs/replace"), "unexpected error: {err}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn redirected_native_dir_and_live_socket_without_vm_lock_fail_closed() {
+    let root = std::env::temp_dir().join(format!("yori-sb-nat-sock-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let (real_home, scratch_home) = (root.join("real"), root.join("scratch"));
+    let real_default = real_home.join("sandbox/instances/default");
+    let real_gen1 = real_default.join("gen-1");
+    fs::create_dir_all(&real_gen1).unwrap();
+    fs::write(real_gen1.join("disk.img"), b"precious").unwrap();
+    fs::create_dir_all(scratch_home.join("sandbox/instances")).unwrap();
+    std::os::unix::fs::symlink(&real_default, scratch_home.join("sandbox/instances/default")).unwrap();
+    let scratch_paths = crate::SandboxPaths::for_daemon(scratch_home.clone(), None, None, Some(root.clone()), None);
+    assert!(crate::inspect_active_state(&scratch_paths, |_| false).is_err());
+    assert!(crate::reset_fs::remove_generation_files(&scratch_paths.generation_dir(1), false).is_err());
+    assert!(real_gen1.join("disk.img").is_file(), "symlinked native parent must never delete real disk");
+
+    // Live control.sock with no vm.lock must block remove_generation_files and never be unlinked as dead.
+    let live_gen = root.join("live-gen");
+    fs::create_dir_all(&live_gen).unwrap();
+    let sock = crate::SandboxPaths::control_socket_in(&live_gen);
+    let _listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    assert!(crate::reset_fs::remove_generation_files(&live_gen, false).is_err());
+    assert!(sock.exists(), "live control.sock must not be removed");
+    let _ = fs::remove_dir_all(&root);
+}
