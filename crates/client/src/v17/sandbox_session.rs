@@ -12,7 +12,7 @@ use yori_proto::sandbox::{Ask, ConfigPatch, OperationKind, Reply, State};
 /// Dropping the last active `SandboxNews` on a client releases the daemon-side
 /// sandbox watcher so background supervisor polling stops when unused.
 pub struct SandboxNews {
-    told: watch::Receiver<Option<WatchItem>>,
+    told: Option<watch::Receiver<Option<WatchItem>>>,
     read_one: bool,
     core: Arc<Core>,
     link: Weak<Link>,
@@ -26,7 +26,7 @@ impl SandboxNews {
         link: Weak<Link>,
         runtime: Arc<Runtime>,
     ) -> Self {
-        Self { told, read_one: false, core, link, runtime }
+        Self { told: Some(told), read_one: false, core, link, runtime }
     }
 
     /// Connection-pinned RPC handle bound to the exact daemon connection that
@@ -46,17 +46,18 @@ impl SandboxNews {
     /// as reconnecting to an older daemon without sandbox support) instead of
     /// silently closing the stream.
     pub async fn next_or_err(&mut self) -> Result<Option<Arc<State>>, Error> {
+        let Some(told) = self.told.as_mut() else { return Ok(None) };
         loop {
             if self.read_one {
-                if matches!(self.told.borrow().as_ref(), Some(WatchItem::Closed)) {
+                if matches!(told.borrow().as_ref(), Some(WatchItem::Closed)) {
                     return Ok(None);
                 }
-                if self.told.changed().await.is_err() {
+                if told.changed().await.is_err() {
                     return Ok(None);
                 }
             }
             self.read_one = true;
-            match self.told.borrow_and_update().clone() {
+            match told.borrow_and_update().clone() {
                 Some(WatchItem::State(state)) => return Ok(Some(state)),
                 Some(WatchItem::Unsupported(why)) => return Err(Error::Unsupported(why)),
                 Some(WatchItem::Failed(why)) => return Err(Error::Refused(why)),
@@ -69,9 +70,10 @@ impl SandboxNews {
 
 impl Drop for SandboxNews {
     fn drop(&mut self) {
-        // `self.told` drops immediately after this method, so count == 1 means
-        // this was the last local subscriber.
-        if self.core.news.sandbox.receiver_count() == 1 {
+        // Release our receiver BEFORE checking receiver_count and scheduling
+        // Unwatch so the runtime task never observes our still-live receiver.
+        drop(self.told.take());
+        if self.core.news.sandbox.receiver_count() == 0 {
             let core = self.core.clone();
             self.runtime.spawn_detached(async move {
                 core.unwatch_sandbox_if_unused().await;

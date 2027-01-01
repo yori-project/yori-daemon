@@ -28,9 +28,21 @@ pub(crate) fn ensure_instance_disk_verified(
     cow_clone_file(base_rootfs, &tmp)?;
     verify_cloned_rootfs(&tmp, verified_rootfs.map(|(_, sha)| sha))?;
     grow_cloned_disk_if_needed(&tmp, target_bytes, disk_gib)?;
+    sync_disk_file(&tmp)?;
     fs::rename(&tmp, disk_path).map_err(|e| {
         let _ = fs::remove_file(&tmp);
         SandboxError::Io(format!("publish disk image: {e}"))
+    })?;
+    if let Some(parent) = disk_path.parent() {
+        crate::config::sync_dir(parent)?;
+    }
+    Ok(())
+}
+
+fn sync_disk_file(tmp: &Path) -> Result<(), SandboxError> {
+    fs::File::open(tmp).and_then(|f| f.sync_all()).map_err(|e| {
+        let _ = fs::remove_file(tmp);
+        SandboxError::Io(format!("sync new disk image: {e}"))
     })
 }
 

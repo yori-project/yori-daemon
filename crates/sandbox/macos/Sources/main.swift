@@ -319,15 +319,19 @@ struct YoriVmMain {
         let mSpec = MountSpec(host_path: canonDir, guest_name: "proj", host_dev: UInt64(UInt32(bitPattern: st.st_dev)), host_ino: UInt64(st.st_ino))
         let pinned = try! VmRunner.openPinnedMount(mSpec)
         defer { Darwin.close(pinned.fd) }
-        check((pinned.shareURL as NSURL).isFileReferenceURL(), "pinned mount shareURL must be a file-reference URL")
+        check(pinned.fd >= 0 && pinned.shareURL.isFileURL, "pinned mount must hold an open fd and file URL")
         let vzShare = VZMultipleDirectoryShare(directories: ["proj": VZSharedDirectory(url: pinned.shareURL, readOnly: false)])
-        check(vzShare.directories["proj"]?.url.isFileURL == true, "VZSharedDirectory must accept fileReferenceURL")
+        check(vzShare.directories["proj"]?.url.isFileURL == true, "VZSharedDirectory must accept pinned mount URL")
         try! VmRunner.reverifyPinnedMounts([pinned])
         let movedDir = mountTmp.appendingPathComponent("moved")
         try! FileManager.default.moveItem(atPath: canonDir, toPath: movedDir.path)
         var renamedFailed = false
         do { try VmRunner.reverifyPinnedMounts([pinned]) } catch { renamedFailed = true }
         check(renamedFailed, "reverifyPinnedMounts must reject a directory renamed while pinned")
+        try! FileManager.default.createDirectory(atPath: canonDir, withIntermediateDirectories: false)
+        var swappedFailed = false
+        do { try VmRunner.reverifyPinnedMounts([pinned]) } catch { swappedFailed = true }
+        check(swappedFailed, "reverifyPinnedMounts must reject a different directory created at the same path")
 
         print("yori-vm self-test: ok")
     }

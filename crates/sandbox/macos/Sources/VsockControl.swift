@@ -87,12 +87,11 @@ final class VsockControlChannel: @unchecked Sendable {
     /// Skips quietly while a clone archive is streaming or awaiting guest extraction.
     func sendClockSync() {
         guard writeLock.try() else { return }
-        defer { writeLock.unlock() }
-        let fd = currentFdForClockSync()
-        guard fd >= 0 else { return }
-        setSendTimeout(fd: fd, seconds: 1)
-        let msg = Self.encodeClockSyncCommand(epochSec: Date().timeIntervalSince1970)
-        _ = writeAll(fd: fd, bytes: msg)
+        guard let target = currentConnForClockSync() else { writeLock.unlock(); return }
+        setSendTimeout(fd: target.fd, seconds: 1)
+        let ok = writeAll(fd: target.fd, bytes: Self.encodeClockSyncCommand(epochSec: Date().timeIntervalSince1970))
+        writeLock.unlock()
+        if !ok { invalidateConnection(target, error: "clock sync write failed") }
     }
 
     static func encodeClockSyncCommand(epochSec: Double) -> [UInt8] {
@@ -301,11 +300,11 @@ final class VsockControlChannel: @unchecked Sendable {
         return activeConn.fd
     }
 
-    private func currentFdForClockSync() -> Int32 {
+    private func currentConnForClockSync() -> VsockManagedConn? {
         lock.lock()
         defer { lock.unlock() }
-        guard running, pendingCloneSem == nil, let activeConn = conn else { return -1 }
-        return activeConn.fd
+        guard running, pendingCloneSem == nil else { return nil }
+        return conn
     }
 
     private func isConnectionActive(_ managed: VsockManagedConn) -> Bool {
