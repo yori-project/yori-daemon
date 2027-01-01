@@ -68,8 +68,11 @@ fn run_command_with_stdout<T>(
         .spawn()
         .map_err(|e| SandboxError::Io(format!("spawn archive helper: {e}")))?;
     let mut stdout = child.stdout.take().ok_or_else(|| SandboxError::Io("missing archive stdout".into()))?;
-    let stderr_handle = child.stderr.take().map(|err| thread::spawn(move || drain_bounded_stderr(err, 8192)));
-    let watchdog = spawn_process_watchdog(child.id(), bounds.timeout, bounds.cancelled);
+    let stderr_rx = child.stderr.take().map(spawn_bounded_stderr_reader);
+    let pid = child.id();
+    let deadline = Instant::now() + bounds.timeout;
+    let cancelled = bounds.cancelled.clone();
+    let watchdog = spawn_process_watchdog(pid, bounds.timeout, bounds.cancelled);
 
     let read_res = consume(&mut stdout, bounds.limit);
     drop(stdout);
@@ -81,9 +84,9 @@ fn run_command_with_stdout<T>(
         Some(reap_child_synced(&mut child, &watchdog.reaped))
     };
     let _ = watchdog.handle.join();
-    let detail = stderr_handle.and_then(|h| h.join().ok()).unwrap_or_default();
+    let (detail, stderr_abort) = wait_stderr_bounded(stderr_rx, pid, deadline, &cancelled);
 
-    if let Some(reason) = watchdog.aborted.lock().unwrap().take() {
+    if let Some(reason) = watchdog.aborted.lock().unwrap().take().or(stderr_abort) {
         return Err(SandboxError::HelperFailed(reason));
     }
     let value = read_res?;
@@ -197,6 +200,45 @@ fn kill_pid_tree(pid: u32) {
 fn kill_process_tree(child: &mut std::process::Child) {
     kill_pid_tree(child.id());
     let _ = child.kill();
+}
+
+fn spawn_bounded_stderr_reader(stderr: std::process::ChildStderr) -> std::sync::mpsc::Receiver<String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _ = thread::spawn(move || {
+        let _ = tx.send(drain_bounded_stderr(stderr, 8192));
+    });
+    rx
+}
+
+fn wait_stderr_bounded(
+    rx: Option<std::sync::mpsc::Receiver<String>>,
+    pid: u32,
+    deadline: Instant,
+    cancelled: &AtomicBool,
+) -> (String, Option<String>) {
+    let Some(rx) = rx else { return (String::new(), None) };
+    loop {
+        match rx.recv_timeout(Duration::from_millis(25)) {
+            Ok(detail) => return (detail, None),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return (String::new(), None),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if cancelled.load(Ordering::SeqCst) {
+                    kill_pid_tree(pid);
+                    return (
+                        rx.recv_timeout(Duration::from_millis(200)).unwrap_or_default(),
+                        Some("sandbox clone cancelled because daemon is stopping".into()),
+                    );
+                }
+                if Instant::now() >= deadline {
+                    kill_pid_tree(pid);
+                    return (
+                        rx.recv_timeout(Duration::from_millis(200)).unwrap_or_default(),
+                        Some("packaging project archive timed out".into()),
+                    );
+                }
+            }
+        }
+    }
 }
 
 fn drain_bounded_stderr(mut stderr: impl std::io::Read, max_keep: usize) -> String {

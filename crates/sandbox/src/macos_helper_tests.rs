@@ -815,3 +815,21 @@ fn validate_startable_state_rejects_unsupported_uefi_cloud_format() {
         .expect("resetting a uefi-cloud state must restore the startable format");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[cfg(unix)]
+#[test]
+fn bounded_stream_aborts_when_descendant_keeps_only_stderr_open() {
+    let mut cmd = std::process::Command::new("sh");
+    // Direct child closes stdout and exits 0 immediately, while a grandchild keeps only stderr open.
+    cmd.args(["-c", "(sleep 30 >/dev/null) & exit 0"]);
+    let bounds = crate::clone_stream::StreamBounds {
+        limit: 4096,
+        timeout: Duration::from_millis(200),
+        cancelled: Arc::new(AtomicBool::new(false)),
+    };
+    let t0 = std::time::Instant::now();
+    let err = crate::clone_stream::scan_command_stdout_bounded(&mut cmd, None, bounds, |_out, _lim| Ok(()))
+        .expect_err("descendant holding stderr past deadline must abort");
+    assert!(err.to_string().contains("timed out"), "unexpected error: {err}");
+    assert!(t0.elapsed() < Duration::from_secs(3), "stderr join hung waiting on descendant: {:?}", t0.elapsed());
+}

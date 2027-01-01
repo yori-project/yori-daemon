@@ -1800,3 +1800,65 @@ async fn rosetta_unavailable_surfaces_problem_while_running_and_enabled() {
     assert!(daemon.sandbox_snapshot().problems.iter().any(|p| p.contains("unavailable in the running VM")));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn worker_drain_timeout_repair_phase_and_mixed_legacy_route_guard() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-c89-guards-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let yori_home = root.join("yori");
+    std::fs::create_dir_all(&yori_home).unwrap();
+    let mut cfg =
+        Config::new(Some(yori_home.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = yori_home;
+    let daemon = Daemon::start(cfg).await.unwrap();
+
+    // 1. RepairImage progress while stopped must keep phase Off (not Starting).
+    {
+        let mut s = daemon.sandbox.state.lock().unwrap();
+        s.supported = true;
+        s.live = yori_sandbox::SandboxStatus::off();
+        s.active.active_operation = Some((7, yori_sandbox::OperationKind::RepairImage));
+    }
+    daemon.set_sandbox_progress(yori_sandbox::SandboxProgress::with_stage(
+        yori_sandbox::ProgressStage::DownloadingImage,
+        "Downloading base image…",
+    ));
+    assert_eq!(daemon.sandbox_snapshot().phase, yori_proto::sandbox::Phase::Off);
+
+    // 2. Mixed legacy sandbox entry must reject adding a second non-loopback address while allowing removal.
+    let sb_key = DeviceKey::generate().unwrap().public();
+    daemon
+        .write_trust(move |t| {
+            t.add_machine(
+                sb_key,
+                "Legacy",
+                &["127.0.0.1:41000".into(), "10.0.0.5:4710".into()],
+                yori_net::trust::Gives::Owner,
+                1,
+            )
+            .map(|_| ())
+        })
+        .await
+        .unwrap();
+    daemon.identity.block_sandbox_key(Some(sb_key));
+    let add_err = daemon
+        .write_trust(move |t| {
+            t.add_machine(sb_key, "Legacy", &["10.0.0.9:4710".into()], yori_net::trust::Gives::Owner, 2).map(|_| ())
+        })
+        .await
+        .expect_err("adding a new non-loopback address to a mixed legacy sandbox entry must be refused");
+    assert!(add_err.to_string().contains("non-loopback"));
+    daemon
+        .write_trust(move |t| {
+            t.remove_machine(&sb_key)?;
+            Ok(())
+        })
+        .await
+        .expect("removing a mixed legacy sandbox entry must still be allowed");
+
+    // 3. Holding worker_lock past shutdown timeout must report undrained (`false`).
+    let _held_worker = daemon.sandbox.worker_lock.lock().await;
+    assert!(!daemon.shutdown_sandbox_with_timeout(std::time::Duration::from_millis(50)).await);
+    drop(_held_worker);
+    let _ = std::fs::remove_dir_all(&root);
+}

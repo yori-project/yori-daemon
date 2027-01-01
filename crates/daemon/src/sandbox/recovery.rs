@@ -15,18 +15,19 @@ impl Daemon {
     }
     pub(super) async fn shutdown_sandbox_with_timeout(&self, wait: std::time::Duration) -> bool {
         self.sandbox.begin_seal();
-        let _ = tokio::time::timeout(wait, async {
+        let workers_drained = tokio::time::timeout(wait, async {
             let _work = self.sandbox.worker_lock.lock().await;
             let _cfg = self.sandbox.config_lock.lock().await;
         })
-        .await;
-        let Some(d) = self.me.upgrade() else { return true };
+        .await
+        .is_ok();
+        let Some(d) = self.me.upgrade() else { return workers_drained };
         let (tx, rx) = tokio::sync::oneshot::channel();
         let spawn = std::thread::Builder::new().name("sandbox-commit-drain".into()).spawn(move || {
             d.sandbox.wait_disk_commits();
             let _ = tx.send(());
         });
-        spawn.is_ok() && tokio::time::timeout(wait, rx).await.is_ok()
+        workers_drained && spawn.is_ok() && tokio::time::timeout(wait, rx).await.is_ok()
     }
     /// Non-mutating preflight check for `yori restart --check` / `yori update`.
     pub(crate) fn check_sandbox_idle_for_handover(&self) -> Result<()> {

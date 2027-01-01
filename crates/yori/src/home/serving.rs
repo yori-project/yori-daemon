@@ -101,7 +101,7 @@ pub(super) async fn serve(
                 let commits_drained = daemon.shutdown_sandbox().await;
                 daemon.shutdown_mic().await;
                 if !commits_drained {
-                    eprintln!("yori: sandbox disk commit stalled during shutdown; exiting immediately to keep daemon lock fenced");
+                    eprintln!("yori: sandbox shutdown timed out with active worker or disk commit; exiting immediately to keep daemon lock fenced");
                     std::process::exit(1);
                 }
                 return Ok(());

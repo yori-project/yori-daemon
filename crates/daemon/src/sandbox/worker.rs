@@ -370,12 +370,13 @@ impl Daemon {
 
     pub(super) fn set_sandbox_progress(&self, progress: SandboxProgress) {
         let mut s = self.sandbox.state.lock().unwrap();
-        let not_running = s.live.phase != SandboxPhase::Running;
+        let can_start = s.live.phase != SandboxPhase::Running
+            && !matches!(s.active.active_operation, Some((_, OperationKind::RepairImage)));
         let next_phase = match progress.stage {
             ProgressStage::Stopping | ProgressStage::Resetting => Some(SandboxPhase::Stopping),
-            ProgressStage::Authenticating if not_running => Some(SandboxPhase::Authenticating),
+            ProgressStage::Authenticating if can_start => Some(SandboxPhase::Authenticating),
             ProgressStage::Cloning => None,
-            _ if not_running => Some(SandboxPhase::Starting),
+            _ if can_start => Some(SandboxPhase::Starting),
             _ => None,
         };
         if let Some(phase) = next_phase {

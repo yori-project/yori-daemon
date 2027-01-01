@@ -356,7 +356,8 @@ impl SandboxConfig {
         let (host_dev, host_ino) = crate::mounts::dir_identity(&canonical)?;
         let spec = MountSpec { host_path: canonical, guest_name, host_dev: Some(host_dev), host_ino: Some(host_ino) };
         let dup = self.mounts.iter().any(|m| {
-            m.host_path == spec.host_path || fs::canonicalize(&m.host_path).ok().as_deref() == Some(&*spec.host_path)
+            m.host_path == spec.host_path
+                || (m.host_dev.is_some() && m.host_dev == spec.host_dev && m.host_ino == spec.host_ino)
         });
         if dup {
             return Err(SandboxError::Config("that project folder is already mounted".into()));

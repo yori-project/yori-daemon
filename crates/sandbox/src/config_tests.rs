@@ -284,3 +284,32 @@ fn other_gen_live_socket_without_lock_blocks_start_and_staging_create_rejects_sy
     assert_eq!(fs::read(&victim).unwrap(), b"untouched", "exclusive staging open must never clobber symlink target");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[cfg(unix)]
+#[test]
+fn add_mount_duplicate_check_uses_pinned_identity_without_probing_existing_mounts() {
+    let root = std::env::temp_dir().join(format!("yori-sb-dup-id-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let paths = scratch_paths(&root);
+    let dir_a = root.join("proj-a");
+    let dir_b = root.join("proj-b");
+    fs::create_dir_all(&dir_a).unwrap();
+    fs::create_dir_all(&dir_b).unwrap();
+    let canon_a = fs::canonicalize(&dir_a).unwrap();
+    let (dev_a, ino_a) = crate::mounts::dir_identity(&canon_a).unwrap();
+    // Simulate an existing mount whose path is stale/unresolvable but carries pinned (dev, ino).
+    let mut cfg = SandboxConfig {
+        mounts: vec![MountSpec {
+            host_path: root.join("renamed-or-unreachable-alias"),
+            guest_name: "proj-a".into(),
+            host_dev: Some(dev_a),
+            host_ino: Some(ino_a),
+        }],
+        ..Default::default()
+    };
+    let dup_err = cfg.add_mount(dir_a, &paths).expect_err("same (host_dev, host_ino) must be detected as duplicate");
+    assert!(dup_err.to_string().contains("already mounted"), "unexpected error: {dup_err}");
+    let added = cfg.add_mount(dir_b, &paths).expect("unrelated folder must add without probing existing mounts");
+    assert_eq!(added.guest_name, "proj-b");
+    let _ = fs::remove_dir_all(&root);
+}

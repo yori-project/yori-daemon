@@ -1,7 +1,7 @@
 //! In-memory sandbox-key grant guard enforced inside [`super::Identity::change`].
 
 use anyhow::{Result, bail};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use yori_net::trust::TrustRole;
 use yori_net::{PublicKey, Trust};
 
@@ -14,8 +14,8 @@ pub(super) struct SandboxGrantShape {
     has_member: bool,
     sessions: BTreeMap<u64, u8>,
     has_non_sandbox_machine: bool,
-    has_non_loopback_addr: bool,
-    has_relay: bool,
+    non_loopback_addrs: BTreeSet<String>,
+    relay: Option<String>,
 }
 
 impl SandboxGrantShape {
@@ -33,14 +33,20 @@ impl SandboxGrantShape {
                 sessions.entry(grant.session).and_modify(|r| *r = (*r).max(rank)).or_insert(rank);
             }
         }
+        let non_loopback_addrs = machine
+            .map(|m| {
+                m.addresses.iter().chain(m.told.iter()).filter(|a| !a.starts_with("127.0.0.1:")).cloned().collect()
+            })
+            .unwrap_or_default();
+        let relay = machine.and_then(|m| m.relay.as_ref().map(|r| format!("{r:?}")));
         Self {
             has_device: device.is_some(),
             device_lets_in: device.is_some_and(|d| d.lets_in()),
             has_member: trust.member(key).is_some(),
             sessions,
             has_non_sandbox_machine: machine.is_some_and(|m| !m.is_sandbox),
-            has_non_loopback_addr: machine.is_some_and(|m| m.addresses.iter().any(|a| !a.starts_with("127.0.0.1:"))),
-            has_relay: machine.is_some_and(|m| m.known_relay().is_some()),
+            non_loopback_addrs,
+            relay,
         }
     }
 
@@ -64,8 +70,8 @@ impl SandboxGrantShape {
 
     fn added_disallowed_machine_route(&self, now: &Self) -> bool {
         (now.has_non_sandbox_machine && !self.has_non_sandbox_machine)
-            || (now.has_non_loopback_addr && !self.has_non_loopback_addr)
-            || (now.has_relay && !self.has_relay)
+            || now.non_loopback_addrs.iter().any(|a| !self.non_loopback_addrs.contains(a))
+            || (now.relay.is_some() && now.relay != self.relay)
     }
 }
 
