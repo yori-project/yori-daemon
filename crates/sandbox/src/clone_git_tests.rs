@@ -277,3 +277,26 @@ fn git_clone_packages_clean_split_index_repository() {
     assert!(packed.is_git && packed.path.is_file());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn lock_and_sweep_clone_staging_reclaims_abandoned_archives_without_touching_active_lock() {
+    let root = std::env::temp_dir().join(format!("yori-sb-clone-sweep-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let staging = root.join("staging");
+    fs::create_dir_all(staging.join(".git-safe-999-1")).unwrap();
+    fs::write(staging.join("abandoned-999-1.bundle"), b"stale").unwrap();
+    let never = AtomicBool::new(false);
+
+    let active_lock = crate::clone_pack::lock_and_sweep_clone_staging(&staging, &never).unwrap();
+    assert!(!staging.join("abandoned-999-1.bundle").exists());
+    assert!(!staging.join(".git-safe-999-1").exists());
+    // While active_lock is held, a non-blocking startup sweep must NOT delete an in-flight archive.
+    fs::write(staging.join("inflight.bundle"), b"active").unwrap();
+    crate::clone_pack::try_sweep_abandoned_clone_staging(&staging);
+    assert!(staging.join("inflight.bundle").is_file());
+    drop(active_lock);
+    // Once released, startup sweep reclaims the abandoned archive.
+    crate::clone_pack::try_sweep_abandoned_clone_staging(&staging);
+    assert!(!staging.join("inflight.bundle").exists());
+    let _ = fs::remove_dir_all(&root);
+}

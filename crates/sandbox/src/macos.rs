@@ -1,6 +1,6 @@
 //! macOS `Virtualization.framework` sandbox provider via `yori-vm`.
 
-use crate::clone_pack::{open_verified_source_dir, package_host_project};
+use crate::clone_pack::{lock_and_sweep_clone_staging, open_verified_source_dir, package_host_project};
 use crate::config::{SandboxConfig, SandboxPaths};
 use crate::download::download_signed_image_cancellable;
 use crate::identity::IdentityLoad;
@@ -180,9 +180,12 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         RecipeKind::MacOsVirtualization
     }
     fn is_supported(&self) -> bool {
-        cfg!(all(target_os = "macos", target_arch = "aarch64"))
+        crate::macos_host::host_unsupported_reason().is_none()
     }
     fn status(&self) -> SandboxStatus {
+        if let Some(reason) = crate::macos_host::host_unsupported_reason() {
+            return SandboxStatus::unsupported(reason);
+        }
         let state = match self.inspect_state() {
             Ok(s) => s,
             Err(SandboxError::RecoveryRequired(why)) => {
@@ -320,7 +323,7 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         let (state, dir, sock) = self.require_running_control_socket()?;
         let persisted = verify_running_identity(&self.paths, &state, &dir, req.target, CONTROL_TIMEOUT)?;
         let staging = dir.join("staging");
-        create_private_dir(&staging)?;
+        let _staging_lock = lock_and_sweep_clone_staging(&staging, &self.cancelled)?;
 
         let packaged = package_host_project(
             &source_dir,
@@ -357,9 +360,10 @@ impl SandboxProvider for MacOsVirtualizationProvider {
 
 impl MacOsVirtualizationProvider {
     fn require_supported(&self) -> Result<(), SandboxError> {
-        self.is_supported().then_some(()).ok_or_else(|| {
-            SandboxError::UnsupportedPlatform("Apple Virtualization.framework requires macOS on Apple Silicon".into())
-        })
+        match crate::macos_host::host_unsupported_reason() {
+            None => Ok(()),
+            Some(reason) => Err(SandboxError::UnsupportedPlatform(reason)),
+        }
     }
     fn launch_new_supervisor(
         &self,

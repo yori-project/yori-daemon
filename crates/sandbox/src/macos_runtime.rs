@@ -54,6 +54,7 @@ pub(crate) struct LaunchSpecInput<'a> {
 pub(crate) fn prepare_launch_files(input: LaunchSpecInput<'_>, host: &HostIdentity) -> Result<PathBuf, SandboxError> {
     SandboxPaths::validate_control_socket_path(input.dir)?;
     crate::image::create_private_dir(input.dir)?;
+    crate::clone_pack::try_sweep_abandoned_clone_staging(&input.dir.join("staging"));
     create_config_if_absent(&input.paths.config_file(), input.config)?;
     let seed_dir = SandboxPaths::seed_dir_in(input.dir);
     crate::image::check_image_supports_host_key(input.dir, &host.public_key, &input.image.version)?;

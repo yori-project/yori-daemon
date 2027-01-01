@@ -19,6 +19,7 @@ pub mod instance;
 pub mod linux;
 pub mod macos;
 pub mod macos_helper;
+pub(crate) mod macos_host;
 pub(crate) mod macos_locks;
 mod macos_runtime;
 mod migration;
@@ -44,6 +45,7 @@ pub use instance::{
     ACTIVE_STATE_SCHEMA, ActiveState, InstanceFormat, LifecycleIntent, OperationKind, OperationOutcome,
     ensure_migrated_state, inspect_active_state,
 };
+pub use macos_host::is_host_supported;
 pub use provider::{
     CloneOutcome, CloneRequest, CloneTarget, CloneTransferCheck, HostIdentity, ProgressStage, RecipeKind,
     SandboxEndpoint, SandboxError, SandboxPhase, SandboxProgress, SandboxProvider, SandboxStatus, StartRequest,

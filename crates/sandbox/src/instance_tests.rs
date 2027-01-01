@@ -359,3 +359,30 @@ fn overlong_control_socket_path_is_rejected_before_launch() {
     let short_paths = SandboxPaths::for_daemon(PathBuf::from("/tmp/yori-s"), None, None, None, None);
     assert!(crate::macos_runtime::validate_prospective_control_socket(&short_paths, &state).is_ok());
 }
+
+#[test]
+fn load_rejects_exhausted_u64_max_counters() {
+    let root = std::env::temp_dir().join(format!("yori-sb-u64max-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join("active.json");
+    let cases = [
+        ActiveState { next_generation: u64::MAX, ..Default::default() },
+        ActiveState { next_operation_id: u64::MAX, ..Default::default() },
+        ActiveState {
+            last_operation: Some(OperationOutcome {
+                id: u64::MAX,
+                action: OperationKind::Start,
+                ok: true,
+                error: None,
+            }),
+            ..Default::default()
+        },
+    ];
+    for state in cases {
+        state.save(&path).unwrap();
+        let err = ActiveState::load(&path).expect_err("u64::MAX counter must fail with RecoveryRequired");
+        assert!(matches!(err, SandboxError::RecoveryRequired(_)), "unexpected error: {err:?}");
+    }
+    let _ = fs::remove_dir_all(&root);
+}

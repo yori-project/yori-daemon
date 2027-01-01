@@ -30,8 +30,9 @@ impl Daemon {
             persist_operation_reservation(mgr, self.me.clone(), op_id, kind, expected_generation).await?
         };
         let mut s = self.sandbox.state.lock().unwrap();
-        s.next_op_id = op_id + 1;
+        s.next_op_id = op_id.saturating_add(1);
         s.busy = true;
+        s.active_reset_scope = (kind == OperationKind::ResetDisk).then_some(expected_generation);
         s.auth_failure = None;
         s.auth_failed_endpoint = None;
         s.active = committed;
@@ -44,7 +45,11 @@ impl Daemon {
         if s.busy {
             bail!("a sandbox operation is already in progress");
         }
-        Ok(s.next_op_id.max(s.active.next_operation_id).max(1))
+        let next = s.next_op_id.max(s.active.next_operation_id).max(1);
+        if next == u64::MAX {
+            bail!("sandbox operation counter is exhausted; run Reset disk to recover");
+        }
+        Ok(next)
     }
 
     /// Execute a queued sandbox lifecycle operation while holding the
@@ -332,7 +337,7 @@ impl Daemon {
         } else {
             s.persist_failure = None;
         }
-        (s.busy, s.progress, s.active.active_operation) = (false, None, None);
+        (s.busy, s.active_reset_scope, s.progress, s.active.active_operation) = (false, None, None, None);
         s.active.last_operation = Some(outcome);
         s.lifecycle_rev += 1;
         drop(s);

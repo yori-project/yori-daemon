@@ -130,6 +130,7 @@ impl ActiveState {
                 "sandbox active.json references a legacy instance without an active_generation; inspect active.json before resetting".into(),
             ));
         }
+        validate_active_counters(&state)?;
         Ok(Some(state))
     }
 
@@ -141,7 +142,7 @@ impl ActiveState {
 
     pub fn allocate_generation(&mut self) -> u64 {
         let generation = self.next_generation.max(1);
-        self.next_generation = generation + 1;
+        self.next_generation = generation.saturating_add(1);
         self.active_generation = Some(generation);
         self.legacy_dir = None;
         generation
@@ -341,6 +342,20 @@ pub use crate::migration::{
     discover_legacy_identity_key, ensure_migrated_state, inspect_active_state, pending_legacy_config_problem,
     validate_persisted_legacy_dir,
 };
+
+fn validate_active_counters(state: &ActiveState) -> Result<(), SandboxError> {
+    let exhausted = state.next_generation == u64::MAX
+        || state.active_generation == Some(u64::MAX)
+        || state.next_operation_id == u64::MAX
+        || state.active_operation.is_some_and(|(id, _)| id == u64::MAX)
+        || state.last_operation.as_ref().is_some_and(|o| o.id == u64::MAX);
+    if exhausted {
+        return Err(SandboxError::RecoveryRequired(
+            "sandbox active.json contains an exhausted counter; inspect or reset active.json".into(),
+        ));
+    }
+    Ok(())
+}
 
 #[cfg(test)]
 #[path = "instance_tests.rs"]

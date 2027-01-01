@@ -84,6 +84,7 @@ pub(super) struct SandboxRuntime {
     auth_failed_endpoint: Option<String>,
     auth_retry_after: Option<std::time::Instant>,
     busy: bool,
+    active_reset_scope: Option<Option<u64>>,
     progress: Option<SandboxProgress>,
     next_op_id: u64,
     sealed: bool,
@@ -92,7 +93,7 @@ pub(super) struct SandboxRuntime {
 impl Default for Sandbox {
     fn default() -> Self {
         let recipe = yori_sandbox::host_recipe();
-        let supported = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+        let supported = yori_sandbox::is_host_supported();
         Self {
             state: Mutex::new(SandboxRuntime {
                 manager: None,
@@ -122,6 +123,7 @@ impl Default for Sandbox {
                 auth_failed_endpoint: None,
                 auth_retry_after: None,
                 busy: false,
+                active_reset_scope: None,
                 progress: None,
                 next_op_id: 1,
                 sealed: false,
@@ -320,15 +322,16 @@ impl Daemon {
         expected_generation: Option<u64>,
     ) -> Result<ServerMsg> {
         let s = self.sandbox.state.lock().unwrap();
-        if let Some((active_id, active_kind)) = s.active.active_operation
-            && active_kind == kind
+        let Some((active_id, _)) = s.active.active_operation.filter(|(_, k)| *k == kind) else {
+            bail!("a sandbox operation is already in progress");
+        };
+        if kind == yori_sandbox::OperationKind::ResetDisk
+            && (s.active_reset_scope != Some(expected_generation)
+                || !reset_state::reset_generation_matches(&s.active, expected_generation))
         {
-            if !reset_state::reset_generation_matches(&s.active, expected_generation) {
-                bail!("sandbox generation changed; refresh and retry Reset disk");
-            }
-            return Ok(ServerMsg::Sandbox { id, reply: Reply::Accepted { operation_id: active_id } });
+            bail!("another sandbox reset with a different scope is already in progress");
         }
-        bail!("a sandbox operation is already in progress")
+        Ok(ServerMsg::Sandbox { id, reply: Reply::Accepted { operation_id: active_id } })
     }
 
     async fn spawn_sandbox_action(

@@ -281,7 +281,8 @@ fn merge_refreshed_active(s: &mut SandboxRuntime, mut active: ActiveState) {
         active.active_operation = None;
     }
     s.active = active;
-    let op_floor = s.active.last_operation.as_ref().map_or(1, |o| o.id + 1).max(s.active.next_operation_id);
+    let op_floor =
+        s.active.last_operation.as_ref().map_or(1, |o| o.id.saturating_add(1)).max(s.active.next_operation_id);
     s.next_op_id = s.next_op_id.max(op_floor);
 }
 

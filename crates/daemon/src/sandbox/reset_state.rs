@@ -167,7 +167,10 @@ fn resolve_reset_sweep(
     if !sweep_unscoped {
         return Ok((Vec::new(), Vec::new()));
     }
-    let orphans = yori_sandbox::instance::try_stale_orphan_generations(active, mgr.paths())?;
+    // Unscoped/all-generation resets sweep every non-active generation on disk,
+    // including older orphans below `active_generation`.
+    let all = yori_sandbox::instance::try_find_existing_generations(&mgr.paths().instance_root())?;
+    let orphans: Vec<u64> = all.into_iter().filter(|&g| active.active_generation != Some(g)).collect();
     Ok((collect_extra_reset_keys(mgr, active, &orphans, primary), merge_sweep_generations(active, &orphans)))
 }
 

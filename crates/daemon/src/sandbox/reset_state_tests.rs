@@ -346,3 +346,43 @@ async fn stale_refresh_seq_does_not_overwrite_newer_applied_state() {
     drop(s);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn all_generations_reset_sweeps_older_orphan_and_rejects_mismatched_scope_dedup() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-allgen-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let paths = yori_sandbox::SandboxPaths::for_daemon(root.clone(), None, None, None, None);
+    let mgr = Arc::new(yori_sandbox::SandboxManager::with_provider(paths.clone(), Box::new(StubSupportedProvider)));
+    // gen-2 is active with next_generation=3, while an older orphaned gen-1 exists on disk.
+    for g in [1u64, 2] {
+        let dir = paths.generation_dir(g);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("disk.img"), format!("disk-{g}")).unwrap();
+    }
+    let active = yori_sandbox::ActiveState { active_generation: Some(2), next_generation: 3, ..Default::default() };
+    active.save(&paths.active_state_file()).unwrap();
+
+    let mut plan = super::reset_state::plan_reset_intent(&mgr, None).unwrap();
+    daemon.augment_reset_plan_with_sandbox_machines(&mut plan).await.unwrap();
+    assert!(plan.preserved_keys.is_empty() && !plan.preserved_has_unidentified);
+    let committed = plan.state_to_commit.unwrap();
+    assert!(matches!(
+        committed.intent,
+        Some(yori_sandbox::LifecycleIntent::Resetting { ref sweep_generations, .. }) if sweep_generations.contains(&1)
+    ));
+
+    // Concurrent reset with mismatched scope (scoped Some(2) running, new request None) must return busy.
+    {
+        let mut s = daemon.sandbox.state.lock().unwrap();
+        s.active = active;
+        s.active.active_operation = Some((42, yori_sandbox::OperationKind::ResetDisk));
+        s.active_reset_scope = Some(Some(2));
+    }
+    assert!(daemon.duplicate_or_busy_action(1, yori_sandbox::OperationKind::ResetDisk, Some(2)).is_ok());
+    assert!(daemon.duplicate_or_busy_action(2, yori_sandbox::OperationKind::ResetDisk, None).is_err());
+    let _ = std::fs::remove_dir_all(&root);
+}

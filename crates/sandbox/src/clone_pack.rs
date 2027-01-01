@@ -16,9 +16,102 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 static CLONE_SEQ: AtomicU64 = AtomicU64::new(0);
+const CLONE_STAGING_LOCK: &str = ".yori-clone.lock";
 
 /// Hard upper bound on cloned project archives (2 GiB).
 pub const MAX_CLONE_ARCHIVE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+/// Acquire an exclusive advisory lock on `staging_dir/.yori-clone.lock` and
+/// sweep any abandoned staging archives or temp git dirs from crashed clones.
+pub(crate) fn lock_and_sweep_clone_staging(
+    staging_dir: &Path,
+    cancelled: &AtomicBool,
+) -> Result<fs::File, SandboxError> {
+    crate::image::create_private_dir(staging_dir)?;
+    let lock = open_clone_staging_lock(staging_dir, cancelled, false)?;
+    sweep_clone_staging_entries(staging_dir);
+    Ok(lock)
+}
+
+/// Best-effort non-blocking cleanup of abandoned clone staging artifacts on VM startup.
+pub(crate) fn try_sweep_abandoned_clone_staging(staging_dir: &Path) {
+    if !staging_dir.is_dir() {
+        return;
+    }
+    let never = AtomicBool::new(false);
+    if let Ok(_lock) = open_clone_staging_lock(staging_dir, &never, true) {
+        sweep_clone_staging_entries(staging_dir);
+    }
+}
+
+fn open_clone_staging_lock(
+    staging_dir: &Path,
+    cancelled: &AtomicBool,
+    non_blocking: bool,
+) -> Result<fs::File, SandboxError> {
+    let lock_path = staging_dir.join(CLONE_STAGING_LOCK);
+    let mut opts = fs::OpenOptions::new();
+    opts.create(true).read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let file = opts.open(&lock_path).map_err(|e| SandboxError::Io(format!("open {}: {e}", lock_path.display())))?;
+    #[cfg(unix)]
+    flock_clone_staging(&file, &lock_path, cancelled, non_blocking)?;
+    #[cfg(not(unix))]
+    let _ = (cancelled, non_blocking);
+    Ok(file)
+}
+
+#[cfg(unix)]
+fn flock_clone_staging(
+    file: &fs::File,
+    lock_path: &Path,
+    cancelled: &AtomicBool,
+    non_blocking: bool,
+) -> Result<(), SandboxError> {
+    use std::os::unix::io::AsRawFd;
+    let mut nb_retries = 0u8;
+    loop {
+        if cancelled.load(Ordering::SeqCst) {
+            return Err(SandboxError::HelperFailed("sandbox clone cancelled because daemon is stopping".into()));
+        }
+        // SAFETY: `file` is an open descriptor and `LOCK_EX | LOCK_NB` is a standard flock flag.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            return Ok(());
+        }
+        let err = std::io::Error::last_os_error();
+        if err.kind() != std::io::ErrorKind::WouldBlock && err.raw_os_error() != Some(libc::EINTR) {
+            return Err(SandboxError::Io(format!("lock {}: {err}", lock_path.display())));
+        }
+        if non_blocking {
+            if nb_retries >= 3 {
+                return Err(SandboxError::HelperFailed("clone staging is currently in use".into()));
+            }
+            nb_retries += 1;
+            std::thread::sleep(Duration::from_millis(10));
+            continue;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn sweep_clone_staging_entries(staging_dir: &Path) {
+    let Ok(entries) = fs::read_dir(staging_dir) else { return };
+    for entry in entries.flatten() {
+        if entry.file_name() == CLONE_STAGING_LOCK {
+            continue;
+        }
+        let path = entry.path();
+        if entry.file_type().is_ok_and(|ft| ft.is_dir()) {
+            let _ = fs::remove_dir_all(&path);
+        } else {
+            let _ = fs::remove_file(&path);
+        }
+    }
+}
 
 /// Open the validated canonical project folder without following symlinks
 /// (`O_DIRECTORY | O_NOFOLLOW` on Unix), verifying that the opened descriptor
