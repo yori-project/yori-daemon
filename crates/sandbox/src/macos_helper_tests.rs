@@ -245,6 +245,7 @@ fn fresh_launch_rejects_outdated_generationless_helper_while_legacy_adoption_all
         effective_mounts: Some(Vec::new()),
         effective_rosetta: None,
         rosetta_warning: None,
+        network_warning: None,
     };
     let fresh = crate::ActiveState { active_generation: Some(2), ..crate::ActiveState::default() };
     assert!(!crate::macos_runtime::supervisor_matches_state(&v1_reply, &fresh));
@@ -295,6 +296,7 @@ fn clone_requires_guest_protocol_v2_even_on_v2_supervisor() {
         effective_mounts: Some(Vec::new()),
         effective_rosetta: None,
         rosetta_warning: None,
+        network_warning: None,
     };
     let err = crate::macos_runtime::verify_live_clone_reply(&reply, &state, &target, &persisted)
         .expect_err("old guest image without guest_protocol >= 2 must be rejected");
@@ -366,6 +368,7 @@ fn status_from_reply_preserves_live_policy_and_restart_needed_when_starting() {
         effective_mounts: Some(vec![mount.clone()]),
         effective_rosetta: Some(false),
         rosetta_warning: Some("Rosetta not installed".into()),
+        network_warning: Some("DHCP timed out".into()),
     };
     let st = crate::macos_runtime::status_from_reply(&paths, &crate::ActiveState::default(), &reply);
     assert_eq!(st.phase, crate::SandboxPhase::Starting);
@@ -379,6 +382,7 @@ fn status_from_reply_preserves_live_policy_and_restart_needed_when_starting() {
     assert_eq!(lp.effective_mounts, Some(vec![mount]));
     assert_eq!(lp.effective_rosetta, Some(false));
     assert_eq!(lp.rosetta_warning.as_deref(), Some("Rosetta not installed"));
+    assert_eq!(lp.network_warning.as_deref(), Some("DHCP timed out"));
     let mut mismatch = crate::SandboxStatus::with_phase(crate::SandboxPhase::IdentityMismatch, "corrupt identity");
     crate::macos_runtime::apply_live_policy_from_reply(&paths, &crate::ActiveState::default(), &reply, &mut mismatch);
     assert_eq!(mismatch.phase, crate::SandboxPhase::IdentityMismatch);
@@ -689,6 +693,7 @@ fn sample_running_reply(key: String) -> crate::protocol::ControlResponse {
         target_memory_mib: Some(2048),
         effective_rosetta: None,
         rosetta_warning: None,
+        network_warning: None,
     }
 }
 

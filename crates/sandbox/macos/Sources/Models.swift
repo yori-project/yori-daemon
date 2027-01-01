@@ -71,13 +71,14 @@ struct ControlResponse: Codable {
     let effective_mounts: [MountSpec]?
     let effective_rosetta: Bool?
     let rosetta_warning: String?
+    let network_warning: String?
 
     init(
         ok: Bool, protocol_version: UInt32?, guest_protocol: UInt32?, generation: UInt64?, phase: String, error: String?,
         pubkey: String?, fingerprint: String?, udp_port: UInt16?, network: NetworkMode?, pid: UInt32?,
         config_hash: String?, guest_path: String?, method: String?, effective_cpus: Int?, effective_memory_mib: UInt64?,
         target_memory_mib: UInt64?, effective_mounts: [MountSpec]?,
-        effective_rosetta: Bool? = nil, rosetta_warning: String? = nil
+        effective_rosetta: Bool? = nil, rosetta_warning: String? = nil, network_warning: String? = nil
     ) {
         self.ok = ok; self.protocol_version = protocol_version; self.guest_protocol = guest_protocol
         self.generation = generation; self.phase = phase; self.error = error; self.pubkey = pubkey
@@ -86,6 +87,7 @@ struct ControlResponse: Codable {
         self.effective_cpus = effective_cpus; self.effective_memory_mib = effective_memory_mib
         self.target_memory_mib = target_memory_mib; self.effective_mounts = effective_mounts
         self.effective_rosetta = effective_rosetta; self.rosetta_warning = rosetta_warning
+        self.network_warning = network_warning
     }
 }
 
@@ -97,6 +99,9 @@ struct GuestReadyEvent: Codable {
     let error: String?
     let total_kib: UInt64?
     let available_kib: UInt64?
+    let rosetta_ready: Bool?
+    let rosetta_warning: String?
+    let network_warning: String?
 }
 
 struct GuestCloneReply: Codable {
@@ -122,8 +127,11 @@ final class VmState: @unchecked Sendable {
     private var effectiveCpus: Int?
     private var effectiveMemoryMiB: UInt64?
     private var targetMemoryMiB: UInt64?
-    private var effectiveRosetta: Bool?
-    private var rosettaWarning: String?
+    private var hostRosettaAttached: Bool?
+    private var hostRosettaWarning: String?
+    private var guestRosettaReady: Bool?
+    private var guestRosettaWarning: String?
+    private var guestNetworkWarning: String?
     private let pid: UInt32 = UInt32(getpid())
 
     init(
@@ -159,11 +167,23 @@ final class VmState: @unchecked Sendable {
         self.targetMemoryMiB = mib
     }
 
-    func setEffectiveRosetta(_ enabled: Bool, warning: String? = nil) {
+    func setHostRosetta(_ attached: Bool, warning: String? = nil) {
         lock.lock()
         defer { lock.unlock() }
-        self.effectiveRosetta = enabled
-        self.rosettaWarning = warning
+        self.hostRosettaAttached = attached
+        self.hostRosettaWarning = warning
+    }
+
+    func updateGuestDiagnostics(rosettaReady: Bool?, rosettaWarning: String?, networkWarning: String?) {
+        lock.lock()
+        defer { lock.unlock() }
+        applyGuestDiagnosticsLocked(rosettaReady: rosettaReady, rosettaWarning: rosettaWarning, networkWarning: networkWarning)
+    }
+
+    private func applyGuestDiagnosticsLocked(rosettaReady: Bool?, rosettaWarning: String?, networkWarning: String?) {
+        if let ready = rosettaReady { self.guestRosettaReady = ready }
+        if rosettaReady != nil || rosettaWarning != nil { self.guestRosettaWarning = rosettaWarning }
+        self.guestNetworkWarning = networkWarning
     }
 
     func setUdpPort(_ port: UInt16) {
@@ -172,13 +192,21 @@ final class VmState: @unchecked Sendable {
         self.udpPort = port
     }
 
-    func markReady(pubkey: String, fingerprint: String, guestProtocol: UInt32? = nil) {
+    func markReady(
+        pubkey: String,
+        fingerprint: String,
+        guestProtocol: UInt32? = nil,
+        rosettaReady: Bool? = nil,
+        rosettaWarning: String? = nil,
+        networkWarning: String? = nil
+    ) {
         lock.lock()
         defer { lock.unlock() }
         guard self.phase != "stopping" && self.phase != "error" else { return }
         self.pubkey = pubkey
         self.fingerprint = fingerprint
         self.guestProtocol = guestProtocol
+        applyGuestDiagnosticsLocked(rosettaReady: rosettaReady, rosettaWarning: rosettaWarning, networkWarning: networkWarning)
         self.phase = "running"
         self.errorMsg = nil
     }
@@ -210,6 +238,18 @@ final class VmState: @unchecked Sendable {
     func statusResponse() -> ControlResponse {
         lock.lock()
         defer { lock.unlock() }
+        let effRosetta: Bool?
+        let effRosettaWarn: String?
+        if hostRosettaAttached == false {
+            effRosetta = false
+            effRosettaWarn = hostRosettaWarning
+        } else if hostRosettaAttached == true {
+            effRosetta = guestRosettaReady
+            effRosettaWarn = guestRosettaWarning
+        } else {
+            effRosetta = guestRosettaReady
+            effRosettaWarn = guestRosettaWarning ?? hostRosettaWarning
+        }
         return ControlResponse(
             ok: phase != "error",
             protocol_version: 2,
@@ -229,8 +269,9 @@ final class VmState: @unchecked Sendable {
             effective_memory_mib: effectiveMemoryMiB,
             target_memory_mib: targetMemoryMiB,
             effective_mounts: effectiveMounts,
-            effective_rosetta: effectiveRosetta,
-            rosetta_warning: rosettaWarning
+            effective_rosetta: effRosetta,
+            rosetta_warning: effRosettaWarn,
+            network_warning: guestNetworkWarning
         )
     }
 }

@@ -129,6 +129,25 @@ fn load_strict_rejects_wrong_scalar_types_and_invalid_mounts() {
     let _ = fs::remove_dir_all(&root);
 }
 
+#[cfg(unix)]
+#[test]
+fn save_rejects_symlinked_config_without_clobbering_symlink_or_target() {
+    let root = std::env::temp_dir().join(format!("yori-sb-sym-cfg-save-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let target = root.join("external.toml");
+    let link = root.join("config.toml");
+    fs::write(&target, "network = \"offline\"\n").unwrap();
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+
+    let cfg = SandboxConfig { name: "Changed".into(), ..Default::default() };
+    let err = cfg.save(&link).expect_err("saving over a symlinked config must be refused");
+    assert!(err.to_string().contains("symlink"), "unexpected error: {err}");
+    assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "symlink must remain intact");
+    assert_eq!(fs::read_to_string(&target).unwrap(), "network = \"offline\"\n");
+    let _ = fs::remove_dir_all(&root);
+}
+
 #[test]
 fn omitted_network_on_existing_disk_fails_closed_to_offline() {
     let root = std::env::temp_dir().join(format!("yori-sb-omit-net-{}", std::process::id()));

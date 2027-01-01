@@ -297,6 +297,9 @@ impl SandboxConfig {
 
     /// Serialize and atomically persist `sandbox.toml` with private permissions.
     pub fn save(&self, path: &Path) -> Result<(), SandboxError> {
+        if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(SandboxError::Config(format!("refusing to overwrite symlinked config {}", path.display())));
+        }
         let encoded = toml::to_string_pretty(self)
             .map_err(|e| SandboxError::Config(format!("failed to encode sandbox.toml: {e}")))?;
         if encoded.len() as u64 > MAX_CONFIG_BYTES {
@@ -304,7 +307,6 @@ impl SandboxConfig {
         }
         atomic_write_private(path, encoded.as_bytes())
     }
-
     /// Validate scalar settings and mount name uniqueness without checking host mount accessibility.
     pub fn validate_scalars(&self) -> Result<(), SandboxError> {
         if self.name.trim().is_empty() || self.name.chars().count() > 64 || self.name.chars().any(char::is_control) {

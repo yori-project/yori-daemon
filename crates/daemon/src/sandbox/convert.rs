@@ -266,20 +266,28 @@ pub(super) fn proto_state(input: SnapshotInput<'_>) -> proto::State {
 
 fn effective_problems(input: &SnapshotInput<'_>, policy: Option<&SandboxLivePolicy>, is_stopped: bool) -> Vec<String> {
     let mut problems: Vec<String> = input.problems.iter().take(proto::MAX_PROBLEMS).cloned().collect();
-    if is_stopped || !input.config.rosetta {
+    if is_stopped {
         return problems;
     }
-    let rosetta_problem = policy.and_then(|p| p.rosetta_warning.as_deref()).or_else(|| {
-        (!input.live.restart_needed && policy.and_then(|p| p.effective_rosetta) == Some(false))
-            .then_some("Rosetta is enabled in sandbox config, but unavailable in the running VM")
-    });
-    if let Some(msg) = rosetta_problem
-        && !problems.iter().any(|p| p == msg)
-        && problems.len() < proto::MAX_PROBLEMS
-    {
-        problems.push(msg.to_string());
+    if let Some(msg) = policy.and_then(|p| p.network_warning.as_deref()) {
+        push_unique_problem(&mut problems, msg);
+    }
+    if input.config.rosetta {
+        let rosetta_problem = policy.and_then(|p| p.rosetta_warning.as_deref()).or_else(|| {
+            (!input.live.restart_needed && policy.and_then(|p| p.effective_rosetta) == Some(false))
+                .then_some("Rosetta is enabled in sandbox config, but unavailable in the running VM")
+        });
+        if let Some(msg) = rosetta_problem {
+            push_unique_problem(&mut problems, msg);
+        }
     }
     problems
+}
+
+fn push_unique_problem(problems: &mut Vec<String>, msg: &str) {
+    if !problems.iter().any(|p| p == msg) && problems.len() < proto::MAX_PROBLEMS {
+        problems.push(msg.to_string());
+    }
 }
 
 pub(super) fn same_snapshot(a: &proto::State, b: &proto::State) -> bool {

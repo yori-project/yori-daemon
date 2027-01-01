@@ -214,7 +214,7 @@ final class VmRunner: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
             rosettaWarning = "Rosetta is enabled in sandbox config, but only supported on Apple Silicon"
             #endif
         }
-        state.setEffectiveRosetta(rosettaAttached, warning: rosettaWarning)
+        state.setHostRosetta(rosettaAttached, warning: rosettaWarning)
         return devices
     }
 

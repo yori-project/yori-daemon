@@ -1245,6 +1245,74 @@ class StagedArchiveCloneTests(unittest.TestCase):
             self.assertIn("timed out", res["error"])
             self.assertFalse(os.path.exists(dest))
 
+    def test_network_and_rosetta_diagnostics_bound_dhcp_and_verify_binfmt(self):
+        import subprocess
+        import yori_sandbox_config as guest_cfg
+
+        # Bounded DHCP timeout and non-zero exit must surface clear diagnostics.
+        def timeout_runner(cmd, **kw):
+            if cmd[0] == "dhclient":
+                raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 15.0))
+            return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+        err = guest_cfg.configure_network_sync(
+            "full",
+            guest_cfg.NetEnv(
+                runner=timeout_runner,
+                which=lambda name: "/sbin/dhclient" if name == "dhclient" else None,
+                eth0_exists=lambda: True,
+                dhcp_timeout_secs=10.0,
+            ),
+        )
+        self.assertIsNotNone(err)
+        self.assertIn("timed out", err)
+
+        def fail_runner(cmd, **kw):
+            rc = 1 if cmd[0] == "udhcpc" else 0
+            return type("R", (), {"returncode": rc, "stdout": "", "stderr": "no lease"})()
+
+        err2 = guest_cfg.configure_network_sync(
+            "full",
+            guest_cfg.NetEnv(
+                runner=fail_runner,
+                which=lambda name: "/sbin/udhcpc" if name == "udhcpc" else None,
+                eth0_exists=lambda: True,
+            ),
+        )
+        self.assertIsNotNone(err2)
+        self.assertIn("no lease", err2)
+
+        # GuestDiagnostics must live-push async DHCP completion to attached sender.
+        diag = guest_cfg.GuestDiagnostics()
+        pushed = []
+        initial = diag.attach_sender(pushed.append)
+        self.assertEqual(initial, {})
+        diag.set_network_warning(err)
+        self.assertEqual(len(pushed), 1)
+        self.assertEqual(pushed[0]["network_warning"], err)
+
+        # Rosetta setup must report failure if mount or binfmt registration fails.
+        ok, warn = guest_cfg.setup_rosetta_guest(True, lambda *_a: False, lambda _m: None)
+        self.assertFalse(ok)
+        self.assertIn("could not mount", warn)
+        with tempfile.TemporaryDirectory() as tmp:
+            ros_bin = os.path.join(tmp, "rosetta")
+            with open(ros_bin, "w", encoding="utf-8") as f:
+                f.write("bin")
+            binfmt = os.path.join(tmp, "binfmt")
+            os.makedirs(binfmt)
+            ok2, warn2 = guest_cfg.setup_rosetta_guest(
+                True, lambda *_a: True, lambda _m: None, rosetta_bin=ros_bin, binfmt_dir=binfmt
+            )
+            self.assertFalse(ok2)
+            self.assertIn("register is unavailable", warn2)
+            with open(os.path.join(binfmt, "rosetta"), "w", encoding="utf-8") as f:
+                f.write("enabled\n")
+            ok3, warn3 = guest_cfg.setup_rosetta_guest(
+                True, lambda *_a: True, lambda _m: None, rosetta_bin=ros_bin, binfmt_dir=binfmt
+            )
+            self.assertEqual((ok3, warn3), (True, None))
+
 
 if __name__ == "__main__":
     unittest.main()

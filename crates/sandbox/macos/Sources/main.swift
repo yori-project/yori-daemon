@@ -345,13 +345,17 @@ struct YoriVmMain {
 
     private static func runVmStateSelfTests() {
         let stopping = VmState(network: .internet, configHash: "test")
-        stopping.setEffectiveRosetta(false, warning: "Rosetta not installed")
+        stopping.setHostRosetta(false, warning: "Rosetta not installed")
         stopping.markStopping()
         stopping.markReady(pubkey: "k1", fingerprint: "0123456789abcdef", guestProtocol: 2)
         let sResp = stopping.statusResponse()
         check(sResp.phase == "stopping" && sResp.pubkey == nil && sResp.effective_rosetta == false && sResp.rosetta_warning == "Rosetta not installed", "late markReady must not reverse stopping state or drop rosetta diagnostics")
-
         let failed = VmState(network: .internet, configHash: "test")
+        failed.setHostRosetta(true)
+        check(failed.statusResponse().effective_rosetta == nil, "host rosetta attach must await guest registration")
+        failed.markReady(pubkey: "k1", fingerprint: "0123456789abcdef", guestProtocol: 2, rosettaReady: false, rosettaWarning: "binfmt failed", networkWarning: "dhcp timed out")
+        let rResp = failed.statusResponse()
+        check(rResp.effective_rosetta == false && rResp.rosetta_warning == "binfmt failed" && rResp.network_warning == "dhcp timed out", "guest diagnostics must propagate into statusResponse")
         failed.markError("fatal boot error")
         failed.markReady(pubkey: "k1", fingerprint: "0123456789abcdef", guestProtocol: 2)
         let eResp = failed.statusResponse()
@@ -359,13 +363,7 @@ struct YoriVmMain {
     }
 
     private static func runIpv4FragmentSelfTests() {
-        let header = LanFilterNet.Ipv4HeaderSpec(
-            srcIp: 0x0101_0101,
-            dstIp: LanFilterNet.guestIp,
-            dstMac: [0x02, 0x00, 0x00, 0x00, 0x00, 0x02],
-            proto: 17,
-            ipId: 0x1234
-        )
+        let header = LanFilterNet.Ipv4HeaderSpec(srcIp: 0x0101_0101, dstIp: LanFilterNet.guestIp, dstMac: [0x02, 0x00, 0x00, 0x00, 0x00, 0x02], proto: 17, ipId: 0x1234)
         // 0-byte UDP reply (empty datagram) fits in a single 28-byte IPv4 frame.
         let emptySeg = LanFilterNet.buildUdpSegment(srcIp: header.srcIp, dstIp: header.dstIp, srcPort: 53, dstPort: 50000, body: [])!
         let emptyFrames = LanFilterNet.buildIpv4Frames(header: header, payload: emptySeg)

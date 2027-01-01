@@ -352,30 +352,28 @@ final class VsockControlChannel: @unchecked Sendable {
                 if isCurrent {
                     readyPubkey = key
                     readyGuestProtocol = evt.guest_protocol
-                    state.markReady(pubkey: key, fingerprint: fp, guestProtocol: evt.guest_protocol)
+                    state.markReady(pubkey: key, fingerprint: fp, guestProtocol: evt.guest_protocol, rosettaReady: evt.rosetta_ready, rosettaWarning: evt.rosetta_warning, networkWarning: evt.network_warning)
                 }
                 lock.unlock()
                 if isCurrent {
-                    DispatchQueue.global(qos: .utility).async { [weak self] in
-                        self?.sendClockSync()
-                    }
+                    DispatchQueue.global(qos: .utility).async { [weak self] in self?.sendClockSync() }
+                }
+                return
+            }
+            if evt.event == "diagnostics" {
+                if isConnectionActive(activeConn) {
+                    state.updateGuestDiagnostics(rosettaReady: evt.rosetta_ready, rosettaWarning: evt.rosetta_warning, networkWarning: evt.network_warning)
                 }
                 return
             }
             if evt.event == "error" {
                 lock.lock()
-                if running && (conn === activeConn) {
-                    state.markError(evt.error ?? "guest bootstrap failed")
-                }
+                if running && (conn === activeConn) { state.markError(evt.error ?? "guest bootstrap failed") }
                 lock.unlock()
                 return
             }
-            if evt.event == "mem_stats",
-               let total = evt.total_kib, total > 0,
-               let avail = evt.available_kib {
-                if isConnectionActive(activeConn) {
-                    onMemStats?(GuestMemoryStats(totalKiB: total, availableKiB: avail))
-                }
+            if evt.event == "mem_stats", let total = evt.total_kib, total > 0, let avail = evt.available_kib {
+                if isConnectionActive(activeConn) { onMemStats?(GuestMemoryStats(totalKiB: total, availableKiB: avail)) }
                 return
             }
         }

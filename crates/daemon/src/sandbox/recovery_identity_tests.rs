@@ -924,6 +924,7 @@ async fn adopt_reports_error_when_host_device_key_unavailable_and_clears_when_re
         effective_mounts: None,
         effective_rosetta: None,
         rosetta_warning: None,
+        network_warning: None,
     };
     let ep_key = super::super::observer::endpoint_auth_key(1, &ep);
     {
@@ -1343,6 +1344,7 @@ async fn failed_auth_preserves_live_policy_while_hiding_unverified_identity() {
         effective_mounts: Some(vec![live_mount]),
         effective_rosetta: None,
         rosetta_warning: None,
+        network_warning: None,
     };
     let ep_key = super::super::observer::endpoint_auth_key(1, &ep);
     let (cfg_rev, life_rev) = {
@@ -1397,6 +1399,7 @@ async fn authenticating_hides_udp_record_auth_failure_clears_verified_and_stop_c
         effective_mounts: Some(vec![yori_sandbox::MountSpec::new(root.join("m"), "m".into())]),
         effective_rosetta: None,
         rosetta_warning: None,
+        network_warning: None,
     };
     {
         let mut s = daemon.sandbox.state.lock().unwrap();
@@ -1457,6 +1460,7 @@ async fn start_verification_failure_invalidates_prior_cached_authentication() {
         effective_mounts: Some(Vec::new()),
         effective_rosetta: None,
         rosetta_warning: None,
+        network_warning: None,
     };
     {
         let mut s = daemon.sandbox.state.lock().unwrap();
@@ -1577,6 +1581,7 @@ fn sample_running_endpoint(sb_key: yori_net::PublicKey) -> yori_sandbox::Sandbox
         effective_mounts: Some(Vec::new()),
         effective_rosetta: None,
         rosetta_warning: None,
+        network_warning: None,
     }
 }
 
@@ -1729,14 +1734,22 @@ async fn rosetta_unavailable_surfaces_problem_while_running_and_enabled() {
         "missing Rosetta warning in problems: {:?}",
         snap.problems
     );
-    // Turning Rosetta off in config hides the discrepancy warning.
-    daemon.sandbox.state.lock().unwrap().config.rosetta = false;
-    assert!(daemon.sandbox_snapshot().problems.is_empty());
+    // Turning Rosetta off in config hides the discrepancy warning, while guest network warnings still surface.
+    {
+        let mut s = daemon.sandbox.state.lock().unwrap();
+        s.config.rosetta = false;
+        ep.network_warning = Some("guest DHCP failed in full network mode: dhclient timed out after 15s".into());
+        s.live = yori_sandbox::SandboxStatus::running(ep.clone(), false);
+    }
+    let net_snap = daemon.sandbox_snapshot();
+    assert_eq!(net_snap.problems.len(), 1);
+    assert!(net_snap.problems[0].contains("guest DHCP failed"));
     // Fallback warning when supervisor only sets effective_rosetta = false without a custom message.
     {
         let mut s = daemon.sandbox.state.lock().unwrap();
         s.config.rosetta = true;
         ep.rosetta_warning = None;
+        ep.network_warning = None;
         s.live = yori_sandbox::SandboxStatus::running(ep, false);
     }
     assert!(daemon.sandbox_snapshot().problems.iter().any(|p| p.contains("unavailable in the running VM")));

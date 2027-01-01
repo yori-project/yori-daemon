@@ -69,6 +69,8 @@ pub struct SandboxEndpoint {
     pub effective_rosetta: Option<bool>,
     #[serde(default)]
     pub rosetta_warning: Option<String>,
+    #[serde(default)]
+    pub network_warning: Option<String>,
 }
 
 /// Structured progress stage for long-running sandbox operations (D27: daemon
@@ -297,22 +299,17 @@ impl std::error::Error for SandboxError {}
 pub trait SandboxProvider: Send + Sync {
     /// Which OS recipe backs this provider.
     fn recipe(&self) -> RecipeKind;
-
     /// Whether this provider can actually start sandboxes on the current OS.
     fn is_supported(&self) -> bool;
-
     /// Inspect live VM status without launching anything.
     fn status(&self) -> SandboxStatus;
-
     /// True when an active supervisor is already running or holding `vm.lock`
     /// so starting can reconnect offline without resolving the base image.
     fn has_live_supervisor(&self) -> bool {
         false
     }
-
     /// Fast local prerequisite check run before downloading a multi-GB base image.
-    fn preflight_start(&self, config: &SandboxConfig) -> Result<(), SandboxError> {
-        let _ = config;
+    fn preflight_start(&self, _config: &SandboxConfig) -> Result<(), SandboxError> {
         Ok(())
     }
 
@@ -341,9 +338,8 @@ pub trait SandboxProvider: Send + Sync {
         &self,
         config: &SandboxConfig,
         host: &HostIdentity,
-        on_progress: &mut dyn FnMut(SandboxProgress),
+        _on_progress: &mut dyn FnMut(SandboxProgress),
     ) -> Result<SandboxStatus, SandboxError> {
-        let _ = on_progress;
         self.start(config, host)
     }
 

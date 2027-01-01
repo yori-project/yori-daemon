@@ -32,6 +32,7 @@ class ControlRuntime:
     yori_user: str
     run_as_yori: Callable
     log: Callable[[str], None]
+    diagnostics: object | None = None
 
 
 def read_exact(sock: socket.socket, n: int) -> bytes | None:
@@ -347,6 +348,15 @@ def serve_control_stream(vs: socket.socket, runtime: ControlRuntime, write_lock:
                 return
 
 
+def _send_diagnostics_frame(vs: socket.socket, write_lock: threading.Lock, payload: dict) -> None:
+    frame = {"event": "diagnostics", **payload}
+    try:
+        with write_lock:
+            vs.sendall((json.dumps(frame) + "\n").encode())
+    except OSError:
+        pass
+
+
 def run_vsock_control(pubkey: str, fingerprint: str, runtime: ControlRuntime) -> None:
     while not runtime.shutdown_event.is_set():
         try:
@@ -354,12 +364,17 @@ def run_vsock_control(pubkey: str, fingerprint: str, runtime: ControlRuntime) ->
                 vs.connect((HOST_CID, VSOCK_CTRL_PORT))
                 write_lock = threading.Lock()
                 stop_conn = threading.Event()
+                push_diag = lambda payload: _send_diagnostics_frame(vs, write_lock, payload)
+                extra = runtime.diagnostics.attach_sender(push_diag) if runtime.diagnostics is not None else {}
+                ready = {"event": "ready", "pubkey": pubkey, "fingerprint": fingerprint, "guest_protocol": 2, **extra}
                 with write_lock:
-                    vs.sendall((json.dumps({"event": "ready", "pubkey": pubkey, "fingerprint": fingerprint, "guest_protocol": 2}) + "\n").encode())
+                    vs.sendall((json.dumps(ready) + "\n").encode())
                 threading.Thread(target=_send_mem_stats_loop, args=(vs, write_lock, stop_conn, runtime), daemon=True).start()
                 try:
                     serve_control_stream(vs, runtime, write_lock)
                 finally:
+                    if runtime.diagnostics is not None:
+                        runtime.diagnostics.detach_sender(push_diag)
                     stop_conn.set()
         except OSError as exc:
             runtime.log(f"ctrl vsock retry: {exc}")

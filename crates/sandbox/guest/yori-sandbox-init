@@ -43,40 +43,18 @@ def setup_base_os() -> None:
         subprocess.run(["fstrim", "/"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def configure_network(mode: str) -> None:
-    if mode == "offline" or not os.path.exists("/sys/class/net/eth0"):
-        return
-    subprocess.run(["ip", "link", "set", "eth0", "up"])
-    if mode == "internet":
-        subprocess.run(["ip", "addr", "flush", "dev", "eth0"])
-        subprocess.run(["ip", "addr", "add", "10.204.0.2/24", "dev", "eth0"])
-        subprocess.run(["ip", "route", "replace", "default", "via", "10.204.0.1"])
-        with open("/etc/resolv.conf", "w", encoding="utf-8") as f:
-            f.write("nameserver 10.204.0.1\n")
-    elif mode == "full":
-        if shutil.which("udhcpc"):
-            subprocess.run(["udhcpc", "-i", "eth0", "-q", "-n"])
-        elif shutil.which("dhclient"):
-            subprocess.run(["dhclient", "-1", "eth0"])
+def configure_network(mode: str, diag: guest_cfg.GuestDiagnostics | None = None) -> str | None:
+    if diag is not None:
+        guest_cfg.start_network_setup(mode, diag, log)
+        return None
+    err = guest_cfg.configure_network_sync(mode)
+    if err:
+        log(err)
+    return err
 
 
-def setup_rosetta(enabled: bool) -> None:
-    if not enabled or not mount_fs("rosetta", "/mnt/rosetta", "virtiofs", "ro"):
-        return
-    if not os.path.ismount("/proc/sys/fs/binfmt_misc"):
-        mount_fs("binfmt_misc", "/proc/sys/fs/binfmt_misc", "binfmt_misc")
-    reg = "/proc/sys/fs/binfmt_misc/register"
-    entry = (
-        ":rosetta:M::\\x7fELF\\x02\\x01\\x01\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00"
-        "\\x02\\x00\\x3e\\x00:\\xff\\xff\\xff\\xff\\xff\\xfe\\xfe\\x00\\xff\\xff\\xff\\xff"
-        "\\xff\\xff\\xff\\xff\\xfe\\xff\\xff\\xff:/mnt/rosetta/rosetta:OCF\n"
-    )
-    if os.path.exists(reg) and not os.path.exists("/proc/sys/fs/binfmt_misc/rosetta"):
-        try:
-            with open(reg, "w", encoding="utf-8") as f:
-                f.write(entry)
-        except OSError as exc:
-            log(f"rosetta binfmt skipped: {exc}")
+def setup_rosetta(enabled: bool) -> tuple[bool, str | None]:
+    return guest_cfg.setup_rosetta_guest(enabled, mount_fs, log)
 
 
 def install_yori_binary(seed_dir: str, user_home: str, legacy_bin: str, owner: tuple[int, int] | None = None) -> str:
@@ -364,11 +342,13 @@ def main() -> None:
         signal.signal(sig, lambda s, _: (log(f"signal {s}: shutting down"), shutdown_event.set()))
     signal.signal(signal.SIGCHLD, lambda *_: None)
     yori_bin = LEGACY_YORI_BIN
+    diag = guest_cfg.GuestDiagnostics()
     try:
         setup_base_os()
         cfg, host_pub, yori_bin = setup_mounts_and_seed()
-        configure_network(cfg.get("network", "internet"))
-        setup_rosetta(bool(cfg.get("rosetta", True)))
+        configure_network(cfg.get("network", "internet"), diag)
+        rosetta_ok, rosetta_warn = setup_rosetta(bool(cfg.get("rosetta", True)))
+        diag.set_rosetta(rosetta_ok, rosetta_warn)
         pubkey, fingerprint = bootstrap_yori_daemon(cfg, host_pub, yori_bin)
         vsock.cleanup_abandoned_clone_artifacts(YORI_USER, log)
     except Exception as exc:
@@ -377,7 +357,9 @@ def main() -> None:
         poweroff_vm(yori_bin)
         return
 
-    runtime = vsock.ControlRuntime(shutdown_event=shutdown_event, yori_user=YORI_USER, run_as_yori=run_as_yori, log=log)
+    runtime = vsock.ControlRuntime(
+        shutdown_event=shutdown_event, yori_user=YORI_USER, run_as_yori=run_as_yori, log=log, diagnostics=diag
+    )
     threading.Thread(target=vsock.run_vsock_quic_bridge, args=(shutdown_event, log), daemon=True).start()
     threading.Thread(target=vsock.run_vsock_control, args=(pubkey, fingerprint, runtime), daemon=True).start()
     while not shutdown_event.is_set():
