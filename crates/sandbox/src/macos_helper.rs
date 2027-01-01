@@ -47,6 +47,57 @@ pub(crate) fn locate_helper_in_order(
     ))
 }
 
+/// Locate `yori-vm` and verify it supports generation-pinned protocol v2.
+pub(crate) fn locate_verified_helper_for(
+    updater_dir: Option<&Path>,
+    yori_home: &Path,
+) -> Result<PathBuf, SandboxError> {
+    let helper = locate_helper_for(updater_dir, yori_home)?;
+    verify_helper_protocol(&helper)?;
+    Ok(helper)
+}
+
+/// Verify that `helper` implements generation-pinned protocol v2 (`protocol-version >= 2`)
+/// before stopping an existing healthy VM during restart or starting a new one.
+pub(crate) fn verify_helper_protocol(helper: &Path) -> Result<(), SandboxError> {
+    use std::io::Read as _;
+    let mut child = Command::new(helper)
+        .arg("protocol-version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| SandboxError::HelperFailed(format!("probe helper {}: {e}", helper.display())))?;
+    let mut stdout = child.stdout.take();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(st) = child.try_wait().map_err(|e| SandboxError::HelperFailed(format!("wait helper probe: {e}")))? {
+            break st;
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(SandboxError::HelperFailed(format!(
+                "timed out probing sandbox helper {}; update Yori to match",
+                helper.display()
+            )));
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    let mut buf = Vec::new();
+    if let Some(out) = stdout.take() {
+        let _ = out.take(64).read_to_end(&mut buf);
+    }
+    let version = status.success().then(|| String::from_utf8_lossy(&buf).trim().parse::<u32>().ok()).flatten();
+    if version.is_some_and(|v| v >= 2) {
+        return Ok(());
+    }
+    Err(SandboxError::HelperFailed(format!(
+        "sandbox helper {} is outdated (does not support generation-pinned protocol v2); update Yori to match",
+        helper.display()
+    )))
+}
+
 fn is_executable_file(path: &Path) -> bool {
     if !path.is_file() {
         return false;

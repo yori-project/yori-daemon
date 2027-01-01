@@ -40,13 +40,14 @@ pub(crate) fn acquire_instance_lock_cancellable(
     crate::reset_fs::ensure_unredirected_native_instance_root(dir)?;
     create_private_dir(dir)?;
     let lock_path = dir.join("sandbox.lock");
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&lock_path)
-        .map_err(|e| SandboxError::Io(format!("open {}: {e}", lock_path.display())))?;
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = opts.open(&lock_path).map_err(|e| SandboxError::Io(format!("open {}: {e}", lock_path.display())))?;
     #[cfg(unix)]
     crate::image_lock::lock_file_cancellable(
         &file,
@@ -73,8 +74,9 @@ pub(crate) fn vm_lock_state_in(dir: &Path) -> VmLockState {
     let lock_path = dir.join("vm.lock");
     #[cfg(unix)]
     {
+        use std::os::unix::fs::OpenOptionsExt;
         use std::os::unix::io::AsRawFd;
-        let file = match fs::OpenOptions::new().read(true).write(true).open(&lock_path) {
+        let file = match fs::OpenOptions::new().read(true).write(true).custom_flags(libc::O_NOFOLLOW).open(&lock_path) {
             Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return VmLockState::Unlocked,
             Err(e) => return VmLockState::Unknown(format!("open {}: {e}", lock_path.display())),
@@ -151,6 +153,7 @@ pub(crate) fn acquire_vm_lock_nonblocking_in(dir: &Path) -> Result<Option<VmLock
             .create(true)
             .truncate(false)
             .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
             .open(&lock_path)
             .map_err(|e| {
                 SandboxError::HelperFailed(format!("cannot verify sandbox VM lock before wiping disk: {e}"))

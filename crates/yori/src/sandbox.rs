@@ -80,6 +80,11 @@ async fn run_action(client: &Client, op: OperationKind, all_generations: bool) -
 async fn wait_for_operation(news: &mut SandboxNews, conn: &mut ConnectionTold, op_id: u64) -> Result<()> {
     let mut last_label = String::new();
     let mut saw_busy = false;
+    let initial_nth = match conn.now() {
+        Connection::Serving { nth } => Some(nth),
+        Connection::Lost => None,
+    };
+    let mut reconnected = initial_nth.is_none();
     let mut lost_deadline =
         matches!(conn.now(), Connection::Lost).then(|| tokio::time::Instant::now() + RECONNECT_GRACE);
     loop {
@@ -94,20 +99,13 @@ async fn wait_for_operation(news: &mut SandboxNews, conn: &mut ConnectionTold, o
                 let Some(state) = state? else {
                     bail!("connection closed while waiting for sandbox operation {op_id}");
                 };
-                if matches!(conn.now(), Connection::Serving { .. }) {
-                    lost_deadline = None;
-                }
-                if let Some(done) = process_operation_state(&state, op_id, &mut saw_busy, &mut last_label) {
+                note_connection_state(conn.now(), initial_nth, &mut reconnected, &mut lost_deadline);
+                if let Some(done) = process_operation_state(&state, op_id, &mut saw_busy, reconnected, &mut last_label) {
                     return done;
                 }
             }
             changed = conn.next() => match changed {
-                Some(Connection::Serving { .. }) => {
-                    lost_deadline = None;
-                }
-                Some(Connection::Lost) => {
-                    lost_deadline.get_or_insert_with(|| tokio::time::Instant::now() + RECONNECT_GRACE);
-                }
+                Some(c) => note_connection_state(c, initial_nth, &mut reconnected, &mut lost_deadline),
                 None => bail!("connection closed while waiting for sandbox operation {op_id}"),
             },
             () = sleep_fut => {
@@ -117,10 +115,29 @@ async fn wait_for_operation(news: &mut SandboxNews, conn: &mut ConnectionTold, o
     }
 }
 
+fn note_connection_state(
+    conn: Connection,
+    initial_nth: Option<u64>,
+    reconnected: &mut bool,
+    lost_deadline: &mut Option<tokio::time::Instant>,
+) {
+    match conn {
+        Connection::Serving { nth } => {
+            *lost_deadline = None;
+            *reconnected |= Some(nth) != initial_nth;
+        }
+        Connection::Lost => {
+            *reconnected = true;
+            lost_deadline.get_or_insert_with(|| tokio::time::Instant::now() + RECONNECT_GRACE);
+        }
+    }
+}
+
 fn process_operation_state(
     state: &State,
     op_id: u64,
     saw_busy: &mut bool,
+    reconnected: bool,
     last_label: &mut String,
 ) -> Option<Result<()>> {
     *saw_busy |= state.busy;
@@ -133,8 +150,11 @@ fn process_operation_state(
     if let Some(done) = check_operation_outcome(state, op_id) {
         return Some(done);
     }
-    if *saw_busy && !state.busy {
-        return Some(Err(anyhow::anyhow!("sandbox operation {op_id} ended without reporting an outcome")));
+    let active_matches = state.active_operation.is_some_and(|op| op.id == op_id);
+    if !state.busy && (*saw_busy || (reconnected && !active_matches)) {
+        return Some(Err(anyhow::anyhow!(
+            "sandbox operation {op_id} was interrupted or ended without reporting an outcome"
+        )));
     }
     None
 }

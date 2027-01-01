@@ -7,7 +7,7 @@ use crate::identity::IdentityLoad;
 use crate::image::{BaseImageLayout, ImageStatus, VerifiedImageSnapshot, create_private_dir};
 use crate::image_publish::{ImageResolveCtx, resolve_base_image_cached};
 use crate::instance::{ActiveState, ensure_migrated_state, inspect_active_state};
-use crate::macos_helper::{SpawnedHelper, locate_helper_for, spawn_detached_helper};
+use crate::macos_helper::{SpawnedHelper, locate_verified_helper_for, spawn_detached_helper};
 use crate::macos_locks::{
     INSTANCE_LOCK_TIMEOUT, InstanceLock, VmLockState, acquire_instance_lock_cancellable, is_vm_lock_held_in,
     vm_lock_state_in,
@@ -66,7 +66,7 @@ impl MacOsVirtualizationProvider {
     }
     fn query_raw_live_in(&self, dir: &Path) -> Option<ControlResponse> {
         let sock = SandboxPaths::control_socket_in(dir);
-        (sock.exists() && is_vm_lock_held_in(dir))
+        (crate::macos_runtime::is_non_symlink_socket(&sock) && is_vm_lock_held_in(dir))
             .then(|| send_request(&sock, &ControlRequest::Status, CONTROL_TIMEOUT).ok())
             .flatten()
     }
@@ -90,7 +90,7 @@ impl MacOsVirtualizationProvider {
         let auto = target.config.resource_mode == crate::resources::ResourceMode::Auto;
         let locked_image = resolve_base_image_cached(self.image_ctx(auto), preverified, on_progress, &img_lock)?;
         self.check_cancelled()?;
-        let helper = locate_helper_for(self.paths.updater_dir.as_deref(), &self.paths.yori_home)?;
+        let helper = locate_verified_helper_for(self.paths.updater_dir.as_deref(), &self.paths.yori_home)?;
         on_progress(SandboxProgress::with_stage(ProgressStage::PreparingDisk, "Preparing isolated sandbox disk…"));
         let control_socket = SandboxPaths::validate_control_socket_path(target.dir)?;
         let LaunchTarget { dir, generation, config, host } = target;
@@ -264,7 +264,7 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         self.require_supported()?;
         config.validate(&self.paths)?;
         crate::macos_runtime::canonicalize_and_validate_mounts(&config.mounts, &self.paths)?;
-        locate_helper_for(self.paths.updater_dir.as_deref(), &self.paths.yori_home)?;
+        locate_verified_helper_for(self.paths.updater_dir.as_deref(), &self.paths.yori_home)?;
         let state = self.inspect_state()?;
         preflight_active_state(&self.paths, &state, config.disk_gib)?;
         match inspect_effective_base_image_quick(&self.paths) {

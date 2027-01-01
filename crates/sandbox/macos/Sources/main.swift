@@ -13,12 +13,16 @@ private final class SendableBox<T>: @unchecked Sendable {
 struct YoriVmMain {
     static func main() {
         let args = CommandLine.arguments
+        if args.count >= 2 && args[1] == "protocol-version" {
+            print("2")
+            exit(0)
+        }
         if args.count >= 2 && args[1] == "self-test" {
             runSelfTests()
             exit(0)
         }
         guard args.count >= 4, args[1] == "run", args[2] == "--launch" else {
-            fputs("usage: yori-vm run --launch <launch.json> | yori-vm self-test\n", stderr)
+            fputs("usage: yori-vm run --launch <launch.json> | yori-vm self-test | yori-vm protocol-version\n", stderr)
             exit(2)
         }
         raiseSoftNofileLimit()
@@ -93,7 +97,8 @@ struct YoriVmMain {
             var fdStat = stat()
             var pathStat = stat()
             if fstat(inherited, &fdStat) == 0,
-               stat(lockPath, &pathStat) == 0,
+               lstat(lockPath, &pathStat) == 0,
+               (pathStat.st_mode & S_IFMT) == S_IFREG,
                fdStat.st_dev == pathStat.st_dev,
                fdStat.st_ino == pathStat.st_ino,
                c_flock(inherited, LOCK_EX | LOCK_NB) == 0 {
@@ -103,7 +108,7 @@ struct YoriVmMain {
             Darwin.close(inherited)
             return -1
         }
-        let fd = Darwin.open(lockPath, O_CREAT | O_RDWR, 0o600)
+        let fd = Darwin.open(lockPath, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
         guard fd >= 0 else { return -1 }
         if c_flock(fd, LOCK_EX | LOCK_NB) != 0 {
             Darwin.close(fd)

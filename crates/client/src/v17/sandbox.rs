@@ -75,16 +75,16 @@ impl Client {
     /// change or progress update, resuming automatically on reconnect).
     pub async fn watch_sandbox(&self) -> Result<SandboxNews, Error> {
         let core = self.core.clone();
-        let told = core.news.sandbox.subscribe();
-        let link = self
-            .runtime
+        let runtime = self.runtime.clone();
+        self.runtime
             .run(async move {
+                let told = core.news.sandbox.subscribe();
                 let link = core.current()?;
+                let news = SandboxNews::new(told, core.clone(), Arc::downgrade(&link), runtime);
                 core.watch_sandbox(&link).await?;
-                Ok::<_, Error>(Arc::downgrade(&link))
+                Ok::<_, Error>(news)
             })
-            .await??;
-        Ok(SandboxNews::new(told, self.core.clone(), link, self.runtime.clone()))
+            .await?
     }
 
     /// Validate and persist desired sandbox configuration, returning the

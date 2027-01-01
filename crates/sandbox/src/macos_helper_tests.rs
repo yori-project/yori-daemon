@@ -551,5 +551,27 @@ fn rollback_legacy_cache_isolation_and_launch_output_preflight_enforce_safety() 
     fs::remove_file(inst.join("startup.err")).unwrap();
     fs::create_dir_all(inst.join("launch.json")).unwrap();
     assert!(crate::image::validate_launch_paths_readonly(&inst, None).is_err());
+
+    // Helper protocol probe must accept v2 helper and reject legacy helper before restart stops VM.
+    let v2_helper = root.join("yori-vm-v2.sh");
+    fs::write(&v2_helper, "#!/bin/sh\n[ \"$1\" = protocol-version ] && echo 2 && exit 0\nexit 2\n").unwrap();
+    fs::set_permissions(&v2_helper, fs::Permissions::from_mode(0o755)).unwrap();
+    crate::macos_helper::verify_helper_protocol(&v2_helper).expect("v2 helper must pass protocol probe");
+    let old_helper = root.join("yori-vm-old.sh");
+    fs::write(&old_helper, "#!/bin/sh\nexit 2\n").unwrap();
+    fs::set_permissions(&old_helper, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(crate::macos_helper::verify_helper_protocol(&old_helper).is_err());
+
+    // Redirected vm.lock and vm.sock symlinks must never be followed during adoption or launch.
+    let (foreign, local) = (root.join("foreign"), root.join("local"));
+    fs::create_dir_all(&foreign).unwrap();
+    fs::create_dir_all(&local).unwrap();
+    let _foreign_lock = crate::macos_locks::acquire_vm_lock_nonblocking_in(&foreign).unwrap().unwrap();
+    let _foreign_sock = std::os::unix::net::UnixListener::bind(foreign.join("vm.sock")).unwrap();
+    std::os::unix::fs::symlink(foreign.join("vm.lock"), local.join("vm.lock")).unwrap();
+    std::os::unix::fs::symlink(foreign.join("vm.sock"), local.join("vm.sock")).unwrap();
+    assert!(matches!(crate::macos_locks::vm_lock_state_in(&local), crate::macos_locks::VmLockState::Unknown(_)));
+    assert!(crate::macos_locks::acquire_vm_lock_nonblocking_in(&local).is_err());
+    assert!(!crate::macos_runtime::is_non_symlink_socket(&local.join("vm.sock")));
     let _ = fs::remove_dir_all(&root);
 }

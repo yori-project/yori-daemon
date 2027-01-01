@@ -12,6 +12,20 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+pub(crate) fn is_non_symlink_socket(path: &Path) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else { return false };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileTypeExt;
+        meta.file_type().is_socket()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        false
+    }
+}
+
 pub(crate) fn status_for_lock_state(dir: &Path, lock: crate::macos_locks::VmLockState) -> Option<SandboxStatus> {
     let detail = match lock {
         crate::macos_locks::VmLockState::Held => "supervisor holds vm.lock without an answering control socket".into(),
