@@ -346,7 +346,7 @@ final class VsockControlChannel: @unchecked Sendable {
                let rawFp = evt.fingerprint {
                 let key = rawKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                 let fp = rawFp.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                guard !key.isEmpty, !fp.isEmpty else { return }
+                guard !key.isEmpty, key.utf8.count <= 256, !fp.isEmpty, fp.utf8.count <= 64 else { return }
                 lock.lock()
                 let isCurrent = running && (conn === activeConn)
                 if isCurrent {

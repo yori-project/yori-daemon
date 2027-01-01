@@ -131,7 +131,7 @@ impl Daemon {
         self.ensure_base_image_blocking(mgr.clone(), cfg).await
     }
 
-    async fn load_and_persist_start_config(&self, mgr: &Arc<SandboxManager>) -> Result<SandboxConfig> {
+    pub(super) async fn load_and_persist_start_config(&self, mgr: &Arc<SandboxManager>) -> Result<SandboxConfig> {
         let cfg = self.load_latest_config_for_mutation(mgr).await?;
         let needs_persist = !mgr.paths().config_file().is_file()
             || matches!(SandboxConfig::load_strict_detailed(&mgr.paths().config_file()), Ok(Some((_, false))));

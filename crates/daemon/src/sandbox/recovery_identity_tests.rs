@@ -1862,3 +1862,123 @@ async fn worker_drain_timeout_repair_phase_and_mixed_legacy_route_guard() {
     drop(_held_worker);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn startup_recovery_refuses_superseded_reset_operation_without_wiping_disk() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-c91-superseded-reset-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let yori_home = root.join("yori");
+    std::fs::create_dir_all(&yori_home).unwrap();
+    let paths = yori_sandbox::SandboxPaths::for_daemon(yori_home.clone(), None, None, Some(root.clone()), None);
+    let gen1 = paths.generation_dir(1);
+    std::fs::create_dir_all(&gen1).unwrap();
+    let sb_key = DeviceKey::generate().unwrap().public();
+    std::fs::write(gen1.join("disk.img"), b"precious-disk").unwrap();
+    write_test_identity(&gen1.join("identity.json"), 1, &sb_key);
+    let mut active = yori_sandbox::ActiveState {
+        active_generation: Some(1),
+        next_generation: 2,
+        enrolled_public_key: Some(sb_key.to_string()),
+        active_operation: Some((5, yori_sandbox::OperationKind::ResetDisk)),
+        last_operation: Some(yori_sandbox::OperationOutcome {
+            id: 6,
+            action: yori_sandbox::OperationKind::Start,
+            ok: true,
+            error: None,
+        }),
+        next_operation_id: 7,
+        ..Default::default()
+    };
+    active.intent = Some(yori_sandbox::LifecycleIntent::Resetting {
+        generation: 1,
+        active_disk_verified: true,
+        public_key: Some(sb_key.to_string()),
+        extra_public_keys: Vec::new(),
+        sweep_generations: Vec::new(),
+        sweep_identities: Default::default(),
+        orphan_only: false,
+        sweep_legacy: None,
+        active_target: Some(yori_sandbox::ResetActiveTarget::from_state(&active)),
+    });
+    active.save(&paths.active_state_file()).unwrap();
+    let mut cfg =
+        Config::new(Some(yori_home.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = yori_home;
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let mgr = Arc::new(yori_sandbox::SandboxManager::with_provider(
+        paths.clone(),
+        Box::new(super::super::reset_state_tests::StubSupportedProvider),
+    ));
+    daemon.recover_sandbox_intent(&mgr).await;
+    assert!(gen1.join("disk.img").is_file(), "superseded reset op must NOT automatically wipe disk.img");
+    let after = mgr.inspect_active_state().unwrap();
+    assert!(after.intent.is_some(), "incomplete reset intent must remain pending explicit confirmation");
+    assert_eq!(after.last_operation.as_ref().map(|o| o.id), Some(6), "newer last_operation must not be clobbered");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn restart_rejects_unwritable_symlink_config_omitting_network_before_stopping_vm() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use yori_sandbox::{
+        BaseImageLayout, CloneOutcome, CloneTarget, HostIdentity, RecipeKind, SandboxConfig, SandboxError,
+        SandboxProvider, SandboxStatus,
+    };
+    struct FailIfStoppedProvider(Arc<AtomicBool>);
+    impl SandboxProvider for FailIfStoppedProvider {
+        fn recipe(&self) -> RecipeKind {
+            RecipeKind::MacOsVirtualization
+        }
+        fn is_supported(&self) -> bool {
+            true
+        }
+        fn status(&self) -> SandboxStatus {
+            SandboxStatus::off()
+        }
+        fn preflight_start(&self, _c: &SandboxConfig) -> Result<(), SandboxError> {
+            Ok(())
+        }
+        fn ensure_base_image_with_progress(
+            &self,
+            _: &mut dyn FnMut(yori_sandbox::SandboxProgress),
+        ) -> Result<Option<BaseImageLayout>, SandboxError> {
+            Ok(None)
+        }
+        fn start(&self, _: &SandboxConfig, _: &HostIdentity) -> Result<SandboxStatus, SandboxError> {
+            unreachable!()
+        }
+        fn stop(&self) -> Result<SandboxStatus, SandboxError> {
+            self.0.store(true, Ordering::SeqCst);
+            Ok(SandboxStatus::off())
+        }
+        fn reset(&self) -> Result<SandboxStatus, SandboxError> {
+            unreachable!()
+        }
+        fn repair_base_image(&self) -> Result<SandboxStatus, SandboxError> {
+            unreachable!()
+        }
+        fn clone_project(&self, _: &std::path::Path, _: &str, _: &CloneTarget) -> Result<CloneOutcome, SandboxError> {
+            unreachable!()
+        }
+    }
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-restart-symcfg-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let paths = yori_sandbox::SandboxPaths::for_daemon(root.clone(), None, None, Some(root.clone()), None);
+    std::fs::create_dir_all(paths.sandbox_root()).unwrap();
+    let external = root.join("external.toml");
+    std::fs::write(&external, "enabled = true\n").unwrap();
+    std::os::unix::fs::symlink(&external, paths.config_file()).unwrap();
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let stopped = Arc::new(AtomicBool::new(false));
+    daemon.sandbox.state.lock().unwrap().manager = Some(Arc::new(yori_sandbox::SandboxManager::with_provider(
+        paths,
+        Box::new(FailIfStoppedProvider(stopped.clone())),
+    )));
+    let err = daemon.do_sandbox_restart().await.expect_err("symlinked config requiring persist must fail");
+    assert!(err.to_string().contains("symlink"), "unexpected error: {err:#}");
+    assert!(!stopped.load(Ordering::SeqCst), "restart must fail before stopping the running VM");
+    let _ = std::fs::remove_dir_all(&root);
+}

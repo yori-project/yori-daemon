@@ -73,13 +73,16 @@ impl Daemon {
             && let Some((op_id, action)) = active.active_operation.take()
         {
             active.next_operation_id = active.next_operation_id.max(op_id + 1);
+            let superseded = active.last_operation.as_ref().is_some_and(|last| op_id <= last.id);
             let outcome = OperationOutcome {
                 id: op_id,
                 action,
                 ok: false,
                 error: Some("daemon restarted while sandbox operation was in progress".into()),
             };
-            active.last_operation = Some(outcome.clone());
+            if !superseded {
+                active.last_operation = Some(outcome.clone());
+            }
             if let Err(err) =
                 self.sandbox.commit_disk_if_unsealed(|| mgr.save_active_state(&active).map_err(anyhow::Error::from))
             {
@@ -159,13 +162,8 @@ impl Daemon {
         }
         let _one = self.trust.changing.lock().await;
         self.identity.block_sandbox_keys(all_keys.iter().copied());
-        for k in &all_keys {
-            self.warn_if_legacy_sandbox_has_host_grant(k);
-        }
-        let Some(key) = active_key else { return };
-        if !is_legacy {
-            return;
-        }
+        all_keys.iter().for_each(|k| self.warn_if_legacy_sandbox_has_host_grant(k));
+        let (Some(key), true) = (active_key, is_legacy) else { return };
         self.sandbox.state.lock().unwrap().legacy_sandbox_key = Some(key);
         let (has_entry, loopback_only, already_sandbox) = self
             .store(|t| {
@@ -393,8 +391,9 @@ fn resolve_persisted_sandbox_key(active: &ActiveState, paths: &SandboxPaths) -> 
         .or_else(|| active.enrolled_public_key.as_deref().and_then(|s| yori_sandbox::parse_public_key(s).ok()))
 }
 fn peek_recoverable_reset_op(active: &ActiveState, supported: bool) -> Option<(u64, yori_sandbox::OperationKind)> {
+    let last_id = active.last_operation.as_ref().map_or(0, |o| o.id);
     (supported && matches!(active.intent, Some(LifecycleIntent::Resetting { .. })))
         .then_some(active.active_operation)
         .flatten()
-        .filter(|(_, k)| *k == yori_sandbox::OperationKind::ResetDisk)
+        .filter(|(id, k)| *k == yori_sandbox::OperationKind::ResetDisk && *id > last_id)
 }

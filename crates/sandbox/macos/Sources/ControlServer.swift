@@ -118,16 +118,29 @@ final class ControlServer: @unchecked Sendable {
             ok: response.ok, protocol_version: response.protocol_version, guest_protocol: response.guest_protocol,
             generation: response.generation, phase: response.phase,
             error: response.error.map { String($0.prefix(256)) },
-            pubkey: response.pubkey, fingerprint: response.fingerprint, udp_port: response.udp_port,
-            network: response.network, pid: response.pid, config_hash: response.config_hash,
-            guest_path: response.guest_path.map { String($0.prefix(256)) }, method: response.method,
+            pubkey: response.pubkey.map { String($0.prefix(256)) },
+            fingerprint: response.fingerprint.map { String($0.prefix(64)) },
+            udp_port: response.udp_port,
+            network: response.network, pid: response.pid, config_hash: response.config_hash.map { String($0.prefix(128)) },
+            guest_path: response.guest_path.map { String($0.prefix(256)) }, method: response.method.map { String($0.prefix(64)) },
             effective_cpus: response.effective_cpus, effective_memory_mib: response.effective_memory_mib,
             target_memory_mib: response.target_memory_mib, effective_mounts: nil,
             effective_rosetta: response.effective_rosetta,
             rosetta_warning: response.rosetta_warning.map { String($0.prefix(256)) },
             network_warning: response.network_warning.map { String($0.prefix(256)) }
         )
-        return try? JSONEncoder().encode(compact)
+        if let data = try? JSONEncoder().encode(compact), data.count <= Self.maxResponseBytes {
+            return data
+        }
+        let minimal = ControlResponse(
+            ok: response.ok, protocol_version: response.protocol_version, guest_protocol: response.guest_protocol,
+            generation: response.generation, phase: response.phase, error: "status response truncated",
+            pubkey: nil, fingerprint: nil, udp_port: response.udp_port, network: response.network,
+            pid: response.pid, config_hash: nil, guest_path: nil, method: nil,
+            effective_cpus: response.effective_cpus, effective_memory_mib: response.effective_memory_mib,
+            target_memory_mib: response.target_memory_mib, effective_mounts: nil
+        )
+        return try? JSONEncoder().encode(minimal)
     }
 
     private func setSocketTimeout(fd: Int32, opt: Int32, seconds: TimeInterval) {

@@ -14,6 +14,7 @@ impl Daemon {
             bail!("sandbox is not supported on this host");
         }
         let (preverified, cfg_guard) = self.prepare_restart_image(&mgr).await?;
+        let _ = self.load_and_persist_start_config(&mgr).await?;
         self.stop_sandbox_vm(&mgr).await?;
         self.do_sandbox_start_with_guard(preverified, Some(cfg_guard)).await
     }
