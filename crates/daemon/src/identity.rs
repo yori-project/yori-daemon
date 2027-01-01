@@ -215,19 +215,14 @@ impl Identity {
         }
     }
 
-    /// The trust store, if it was found damaged as it started and set
-    /// aside: for the daemon's status to say.
     pub fn set_aside(&self) -> Option<FileSetAside> {
         self.set_aside.clone()
     }
-
-    /// What it couldn't use when it started (and still can't).
     pub fn problems(&self) -> Vec<String> {
         let mut all = self.problems.lock().unwrap().clone();
         all.extend(self.networking_off());
         all
     }
-
     /// What `key` is let in as, by the trust store; refused if unlisted or networking is off.
     pub fn admit(&self, key: &PublicKey) -> Result<Trusted> {
         if self.networking_off().is_some() {
@@ -236,7 +231,6 @@ impl Identity {
         self.trusted(key)
             .ok_or_else(|| anyhow::anyhow!("this machine doesn't trust your key {}", key.fingerprint().short()))
     }
-
     /// Block a classified sandbox key from inbound host admission in memory.
     pub(crate) fn block_sandbox_key(&self, key: Option<PublicKey>) {
         *self.blocked_sandbox_key.lock().unwrap() = key;
@@ -270,7 +264,12 @@ impl Identity {
             Store::Read(t) => t.clone(),
             Store::LeftAlone(why) => bail!("{}", left_alone(why)),
         };
+        let blocked = *self.blocked_sandbox_key.lock().unwrap();
+        let before_blocked = blocked.as_ref().map(|k| sandbox_guard::SandboxGrantShape::capture(&copy, k));
         let result = change(&mut copy)?;
+        if let (Some(k), Some(prev)) = (blocked.as_ref(), before_blocked) {
+            prev.reject_additions(&copy, k)?;
+        }
         // Said once the change is kept, never for one that wasn't.
         let said = std::mem::take(&mut copy.notes);
         if let Some(h) = &self.home {
@@ -391,7 +390,7 @@ fn host_name() -> String {
 pub fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
-
 mod invites_over;
+mod sandbox_guard;
 #[cfg(test)]
 mod tests;

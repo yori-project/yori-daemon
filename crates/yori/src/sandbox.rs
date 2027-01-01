@@ -182,7 +182,7 @@ async fn run_mount(client: &Client, action: MountSubcommand, json: bool) -> Resu
     let updated = match action {
         MountSubcommand::Add { path } => {
             let abs = std::fs::canonicalize(&path).unwrap_or(path);
-            client.sandbox_add_mount(abs.to_string_lossy().into_owned()).await?
+            client.sandbox_add_mount(utf8_path(&abs)?).await?
         }
         MountSubcommand::Rm { guest_name } => client.sandbox_remove_mount(guest_name).await?,
     };
@@ -191,7 +191,27 @@ async fn run_mount(client: &Client, action: MountSubcommand, json: bool) -> Resu
 
 async fn run_clone(client: &Client, path: &Path, name: Option<String>) -> Result<()> {
     let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let outcome = client.sandbox_clone_project(abs.to_string_lossy().into_owned(), name).await?;
+    let outcome = client.sandbox_clone_project(utf8_path(&abs)?, name).await?;
     println!("cloned to {} ({})", outcome.guest_path, outcome.method);
     Ok(())
+}
+
+fn utf8_path(path: &Path) -> Result<String> {
+    path.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| anyhow::anyhow!("selected path is not valid UTF-8 and cannot be sent to the sandbox daemon"))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::utf8_path;
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::Path;
+
+    #[test]
+    fn utf8_path_rejects_non_utf8_bytes_instead_of_rewriting_them() {
+        assert!(utf8_path(Path::new(OsStr::from_bytes(b"/tmp/proj-\xff"))).is_err());
+        assert_eq!(utf8_path(Path::new("/tmp/proj")).unwrap(), "/tmp/proj");
+    }
 }

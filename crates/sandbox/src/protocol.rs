@@ -75,7 +75,7 @@ impl ControlResponse {
             public_key,
             fingerprint: self.fingerprint.clone()?,
             udp_addr: format!("127.0.0.1:{}", self.udp_port?),
-            network: self.network.unwrap_or(NetworkMode::Internet),
+            network: self.network,
             pid: self.pid.unwrap_or(0),
             effective_cpus: self.effective_cpus,
             effective_memory_mib: self.effective_memory_mib,

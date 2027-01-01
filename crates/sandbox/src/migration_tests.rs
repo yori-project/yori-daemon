@@ -259,3 +259,57 @@ fn spawn_detached_helper_rejects_symlinked_startup_err_without_truncating_target
     assert_eq!(fs::read(&real_target).unwrap(), b"keep-real-content", "symlink target must NOT be truncated");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn control_response_omitting_network_preserves_unknown_network() {
+    let key = yori_net::DeviceKey::generate().unwrap().public();
+    let reply = crate::protocol::ControlResponse {
+        ok: true,
+        phase: "running".into(),
+        udp_port: Some(41234),
+        pubkey: Some(key.to_string()),
+        fingerprint: Some(key.fingerprint().hex()),
+        network: None,
+        config_hash: None,
+        pid: Some(1234),
+        guest_path: None,
+        method: None,
+        error: None,
+        protocol_version: Some(1),
+        guest_protocol: None,
+        generation: None,
+        effective_cpus: None,
+        effective_memory_mib: None,
+        target_memory_mib: None,
+    };
+    let ep = reply.endpoint().expect("running reply with port/key produces endpoint");
+    assert!(ep.network.is_none(), "missing supervisor network field must remain None, not invent Internet");
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_legacy_config_dir_still_allows_readonly_inspect_and_surfaces_problem() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = std::env::temp_dir().join(format!("yori-sb-unreadable-cfg-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let (yori_home, app_home, cfg_home) = (root.join("yori"), root.join("app"), root.join("cfg"));
+    let legacy_inst = app_home.join("sandbox/default");
+    for d in [&yori_home, &legacy_inst, &cfg_home] {
+        fs::create_dir_all(d).unwrap();
+    }
+    fs::write(legacy_inst.join("disk.img"), b"legacy").unwrap();
+    fs::write(cfg_home.join("sandbox.toml"), "network = \"full\"\n").unwrap();
+    fs::set_permissions(&cfg_home, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let paths = SandboxPaths::for_daemon(yori_home, Some(app_home), Some(cfg_home.clone()), Some(root.clone()), None);
+    let state = crate::instance::inspect_active_state(&paths, |_| true).unwrap();
+    assert!(state.legacy_dir.is_some(), "live legacy instance must still be inspectable for Stop");
+    assert!(state.legacy_config_pending);
+    let problem = crate::instance::pending_legacy_config_problem(&paths);
+    // Restore perms before assertions so cleanup always succeeds (note: root bypasses 0o000).
+    let _ = fs::set_permissions(&cfg_home, fs::Permissions::from_mode(0o755));
+    if unsafe { libc::geteuid() } != 0 {
+        assert!(problem.is_some_and(|p| p.contains("could not be inspected")));
+    }
+    let _ = fs::remove_dir_all(&root);
+}

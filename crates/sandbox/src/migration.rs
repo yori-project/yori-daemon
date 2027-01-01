@@ -22,7 +22,10 @@ pub fn inspect_active_state(
         return Ok(existing);
     }
     check_no_orphaned_generations(paths)?;
-    let pending = has_pending_legacy_config(paths)?;
+    // Keep read-only inspection and live legacy VM shutdown independent of
+    // unreadable legacy config directories; `pending_legacy_config_problem`
+    // surfaces the error and `ensure_migrated_state` still fails closed.
+    let pending = has_pending_legacy_config(paths).unwrap_or(true);
     Ok(match detect_legacy_instance(paths, is_legacy_live)? {
         Some(dir) => legacy_active_state(dir, pending),
         None => ActiveState { legacy_config_pending: pending, ..ActiveState::default() },
@@ -41,8 +44,12 @@ pub fn pending_legacy_config_problem(paths: &SandboxPaths) -> Option<String> {
         return None;
     }
     let legacy_cfg = paths.legacy_config_file()?;
-    if !inspect_path_kind(&legacy_cfg, false).ok().unwrap_or(false) {
-        return None;
+    match inspect_path_kind(&legacy_cfg, false) {
+        Ok(false) => return None,
+        Ok(true) => {}
+        Err(err) => {
+            return Some(format!("legacy sandbox config {} could not be inspected: {err}", legacy_cfg.display()));
+        }
     }
     let loaded = SandboxConfig::load_detailed(&legacy_cfg);
     (!loaded.problems.is_empty()).then(|| {

@@ -133,12 +133,53 @@ pub(super) async fn persist_operation_reservation(
         };
         active.next_operation_id = active.next_operation_id.max(op_id + 1);
         active.active_operation = Some((op_id, kind));
-        d.sandbox.commit_disk_if_unsealed(|| m.save_active_state(&active).map_err(anyhow::Error::from))?;
+        save_reservation_checked(&d, &m, &active, op_id, kind)?;
         Ok(active)
     })
     .await
     .map_err(anyhow::Error::from)
     .and_then(|r| r)
+}
+
+fn save_reservation_checked(
+    d: &Daemon,
+    m: &SandboxManager,
+    active: &ActiveState,
+    op_id: u64,
+    kind: yori_sandbox::OperationKind,
+) -> Result<()> {
+    let path = m.paths().active_state_file();
+    let prev = std::fs::read(&path).ok();
+    let Err(err) = d.sandbox.commit_disk_if_unsealed(|| m.save_active_state(active).map_err(anyhow::Error::from))
+    else {
+        return Ok(());
+    };
+    let has_op = || matches!(ActiveState::load(&path), Ok(Some(s)) if s.active_operation == Some((op_id, kind)));
+    if !has_op() {
+        return Err(err);
+    }
+    let _ = d.sandbox.commit_disk_if_unsealed(|| rollback_active_file(&path, prev.as_deref()));
+    if has_op() {
+        crate::log::log!(d.config.log, "yori: sandbox reservation published despite sync error: {err:#}");
+        return Ok(());
+    }
+    Err(err)
+}
+
+fn rollback_active_file(path: &std::path::Path, prev: Option<&[u8]>) -> Result<()> {
+    let Some(bytes) = prev else {
+        return match std::fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.into()),
+        };
+    };
+    let tmp = path.with_extension(format!("rollback.{}.tmp", std::process::id()));
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        e.into()
+    })
 }
 
 pub(super) struct PlannedReset {
@@ -282,28 +323,6 @@ impl Daemon {
             d.sandbox.commit_disk_if_unsealed(|| {
                 wipe_mgr.wipe_stopped_generation_with_outcome(expected, outcome).map_err(anyhow::Error::from)
             })
-        })
-        .await??;
-        Ok(())
-    }
-
-    pub(super) async fn do_sandbox_repair(&self) -> Result<()> {
-        self.ensure_sandbox_unsealed()?;
-        let mgr = self.sandbox_manager()?;
-        if !mgr.is_supported() {
-            bail!("sandbox image repair is not supported on this host");
-        }
-        self.set_sandbox_progress(yori_sandbox::SandboxProgress::with_stage(
-            yori_sandbox::ProgressStage::DownloadingImage,
-            "Repairing sandbox base image…",
-        ));
-        let me = self.me.clone();
-        tokio::task::spawn_blocking(move || {
-            if me.upgrade().is_none_or(|d| d.sandbox.is_sealed()) {
-                return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
-            }
-            let mut relay = super::recovery::ProgressRelay::new(me);
-            mgr.repair_base_image_with_progress(&mut |p| relay.push(p)).map_err(anyhow::Error::from)
         })
         .await??;
         Ok(())

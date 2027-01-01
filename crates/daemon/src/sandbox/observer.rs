@@ -147,9 +147,10 @@ impl Daemon {
 
     pub(super) async fn refresh_sandbox_snapshot(&self, mgr: &Arc<SandboxManager>) -> Option<(u64, SandboxEndpoint)> {
         self.clear_resolved_host_grant_conflict();
-        let (config_rev, lifecycle_rev) = {
-            let s = self.sandbox.state.lock().unwrap();
-            (s.config_rev, s.lifecycle_rev)
+        let (config_rev, lifecycle_rev, refresh_seq) = {
+            let mut s = self.sandbox.state.lock().unwrap();
+            s.refresh_seq += 1;
+            (s.config_rev, s.lifecycle_rev, s.refresh_seq)
         };
         let m = mgr.clone();
         let loaded = tokio::task::spawn_blocking(move || {
@@ -166,7 +167,7 @@ impl Daemon {
                 live.endpoint = None;
             }
             let identity = active.load_identity(m.paths());
-            LoadedSandboxState { config_rev, lifecycle_rev, active, config, problems, live, identity }
+            LoadedSandboxState { config_rev, lifecycle_rev, refresh_seq, active, config, problems, live, identity }
         })
         .await;
         let Ok(loaded) = loaded else { return None };
@@ -192,11 +193,13 @@ impl Daemon {
         current_host_key: Option<yori_net::PublicKey>,
         trust_matches_key: Option<yori_net::PublicKey>,
     ) -> Option<(u64, SandboxEndpoint)> {
-        let LoadedSandboxState { config_rev, lifecycle_rev, active, config, problems, mut live, identity } = loaded;
+        let LoadedSandboxState { config_rev, lifecycle_rev, refresh_seq, active, config, problems, mut live, identity } =
+            loaded;
         let mut s = self.sandbox.state.lock().unwrap();
-        if s.config_rev != config_rev || s.lifecycle_rev != lifecycle_rev {
+        if s.config_rev != config_rev || s.lifecycle_rev != lifecycle_rev || refresh_seq < s.applied_refresh_seq {
             return None;
         }
+        s.applied_refresh_seq = refresh_seq;
         if s.mount_problems_mounts != config.mounts {
             s.mount_problems.clear();
             s.mount_problems_mounts = config.mounts.clone();
@@ -252,6 +255,7 @@ async fn run_supervisor_observer_loop(me: std::sync::Weak<Daemon>, my_id: u64) {
 struct LoadedSandboxState {
     config_rev: u64,
     lifecycle_rev: u64,
+    refresh_seq: u64,
     active: ActiveState,
     config: SandboxConfig,
     problems: Vec<String>,

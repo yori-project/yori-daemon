@@ -319,6 +319,28 @@ impl Daemon {
         active.intent = None;
         let _ = self.sandbox.commit_disk_if_unsealed(|| mgr.save_active_state(&active).map_err(anyhow::Error::from));
     }
+
+    pub(super) async fn do_sandbox_repair(&self) -> Result<()> {
+        self.ensure_sandbox_unsealed()?;
+        let mgr = self.sandbox_manager()?;
+        if !mgr.is_supported() {
+            bail!("sandbox image repair is not supported on this host");
+        }
+        self.set_sandbox_progress(yori_sandbox::SandboxProgress::with_stage(
+            yori_sandbox::ProgressStage::DownloadingImage,
+            "Repairing sandbox base image…",
+        ));
+        let me = self.me.clone();
+        tokio::task::spawn_blocking(move || {
+            if me.upgrade().is_none_or(|d| d.sandbox.is_sealed()) {
+                return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
+            }
+            let mut relay = ProgressRelay::new(me);
+            mgr.repair_base_image_with_progress(&mut |p| relay.push(p)).map_err(anyhow::Error::from)
+        })
+        .await??;
+        Ok(())
+    }
 }
 
 pub(super) struct ProgressRelay {

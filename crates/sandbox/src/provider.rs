@@ -48,8 +48,9 @@ pub struct SandboxEndpoint {
     pub fingerprint: String,
     /// Host loopback UDP address (`127.0.0.1:<port>`) bridged via VirtioVsock.
     pub udp_addr: String,
-    /// Active network policy the running VM was booted with.
-    pub network: NetworkMode,
+    /// Active network policy the running VM was booted with, if reported by the supervisor.
+    #[serde(default)]
+    pub network: Option<NetworkMode>,
     /// Supervisor process ID on the host.
     pub pid: u32,
     /// Booted vCPU ceiling reported by the supervisor, if available.

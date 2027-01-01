@@ -213,7 +213,7 @@ pub(super) fn proto_state(input: SnapshotInput<'_>) -> proto::State {
     let (effective_network, udp_addr, effective_cpus, effective_memory_mib, target_memory_mib) =
         match &input.live.endpoint {
             Some(ep) => (
-                Some(proto_network(ep.network)),
+                ep.network.map(proto_network),
                 ep.udp_addr.clone(),
                 ep.effective_cpus.unwrap_or(0),
                 ep.effective_memory_mib.unwrap_or(0),

@@ -223,7 +223,9 @@ async fn legacy_sandbox_key_is_blocked_without_machine_entry_and_refused_reset_l
     cfg.places.home = root.clone();
     let daemon = Daemon::start(cfg).await.unwrap();
 
-    // Add a conflicting host device grant WITHOUT any outbound machine entry.
+    // Seed a pre-existing conflicting host device grant WITHOUT any outbound machine entry
+    // (as if present in trust.json before startup), then run startup reconciliation.
+    daemon.identity.block_sandbox_key(None);
     daemon
         .write_trust(move |t| {
             t.add_device(sb_key, "stale-host-grant", yori_net::trust::Added::Pair, 1)?;

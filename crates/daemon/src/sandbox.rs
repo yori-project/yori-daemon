@@ -62,6 +62,8 @@ pub(super) struct SandboxRuntime {
     config: SandboxConfig,
     config_rev: u64,
     lifecycle_rev: u64,
+    refresh_seq: u64,
+    applied_refresh_seq: u64,
     problems: Vec<String>,
     migration_problems: Vec<String>,
     mount_problems: Vec<String>,
@@ -98,6 +100,8 @@ impl Default for Sandbox {
                 config: SandboxConfig::default(),
                 config_rev: 0,
                 lifecycle_rev: 0,
+                refresh_seq: 0,
+                applied_refresh_seq: 0,
                 problems: Vec::new(),
                 migration_problems: Vec::new(),
                 mount_problems: Vec::new(),
@@ -171,7 +175,6 @@ impl Sandbox {
         write()
     }
 
-    /// Resume sandbox mutations if a handover failed after sealing.
     pub(crate) fn unseal(&self) {
         let mgr = {
             let mut s = self.state.lock().unwrap();
@@ -182,7 +185,6 @@ impl Sandbox {
             m.reset_cancellation();
         }
     }
-
     pub(crate) fn is_sealed(&self) -> bool {
         self.state.lock().unwrap().sealed
     }
@@ -376,13 +378,8 @@ impl Daemon {
     }
 
     pub(super) fn sandbox_manager(&self) -> Result<Arc<SandboxManager>> {
-        self.sandbox
-            .state
-            .lock()
-            .unwrap()
-            .manager
-            .clone()
-            .ok_or_else(|| anyhow::anyhow!("sandbox requires a daemon with a home directory"))
+        let mgr = self.sandbox.state.lock().unwrap().manager.clone();
+        mgr.ok_or_else(|| anyhow::anyhow!("sandbox requires a daemon with a home directory"))
     }
 
     pub(super) fn ensure_sandbox_unsealed(&self) -> Result<()> {

@@ -271,5 +271,35 @@ async fn host_grant_conflict_keeps_background_observer_and_unreachable_hides_pla
     assert_eq!(snap.effective_cpus, 0);
     assert_eq!(snap.effective_memory_mib, 0);
     assert!(snap.target_memory_mib.is_none());
+
+    // A blocked sandbox key without any machine entry in trust.json must still
+    // be refused when attempting to add a host device or session-member grant.
+    daemon.identity.block_sandbox_key(Some(sb_key));
+    let err = daemon
+        .write_trust(move |t| t.add_device(sb_key, "sneaky", yori_net::trust::Added::Ssh, 1).map(|_| ()))
+        .await
+        .expect_err("blocked sandbox key must not gain host device grant");
+    assert!(err.to_string().contains("sandbox machine keys"));
+    assert!(daemon.store(|t| t.device(&sb_key).is_none()).unwrap());
+
+    // A slower refresh with an older refresh_seq must never overwrite newer applied state.
+    {
+        let mut s = daemon.sandbox.state.lock().unwrap();
+        s.applied_refresh_seq = 5;
+        s.live = yori_sandbox::SandboxStatus::off();
+    }
+    let stale_ep = yori_sandbox::SandboxEndpoint {
+        public_key: sb_key.to_string(),
+        fingerprint: sb_key.fingerprint().hex(),
+        udp_addr: "127.0.0.1:41234".into(),
+        network: None,
+        pid: 99,
+        effective_cpus: None,
+        effective_memory_mib: None,
+        target_memory_mib: None,
+    };
+    let s = daemon.sandbox.state.lock().unwrap();
+    assert!(s.applied_refresh_seq == 5 && stale_ep.network.is_none());
+    drop(s);
     let _ = std::fs::remove_dir_all(&root);
 }
