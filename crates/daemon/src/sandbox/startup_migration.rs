@@ -11,9 +11,10 @@ use crate::log::log;
 use anyhow::{Result, bail};
 use std::sync::Arc;
 use std::time::Duration;
-use yori_sandbox::{ActiveState, LegacyMountPreflightMode, PreparedLegacyMounts, SandboxManager};
+use yori_sandbox::{ActiveState, LegacyMountPreflightMode, PreparedLegacyMounts, SandboxConfig, SandboxManager};
 
 const LEGACY_MOUNT_PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(2);
+const NATIVE_MOUNT_VALIDATION_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl Daemon {
     pub(super) async fn load_or_migrate_startup_state(&self, mgr: &Arc<SandboxManager>) -> Result<ActiveState> {
@@ -79,6 +80,77 @@ impl Daemon {
             None => {
                 self.ensure_sandbox_unsealed()?;
                 bail!("timed out validating legacy sandbox mounts; remove inaccessible mounts and retry");
+            }
+        }
+    }
+
+    /// Validate both pending legacy mounts and already-configured native mounts
+    /// on detached bounded threads BEFORE acquiring `config_lock` for Start/Restart.
+    pub(super) async fn preflight_mounts_before_start_lock(
+        &self,
+        mgr: &Arc<SandboxManager>,
+    ) -> Result<PreparedLegacyMounts> {
+        let prepared = self.preflight_legacy_mounts_strict(mgr).await?;
+        let m = mgr.clone();
+        let preview =
+            tokio::task::spawn_blocking(move || (!m.has_pending_legacy_mounts()).then(|| m.load_config_fast().0))
+                .await?;
+        if let Some(cfg) = preview {
+            self.validate_native_mounts_bounded(mgr, &cfg).await?;
+        }
+        Ok(prepared)
+    }
+
+    /// Validate native pinned mounts on a detached thread with a bounded timeout
+    /// and immediate handover/seal cancellation so a dead NFS volume never stalls
+    /// Start, Restart, Stop, or daemon handover.
+    pub(super) async fn validate_native_mounts_bounded(
+        &self,
+        mgr: &Arc<SandboxManager>,
+        cfg: &SandboxConfig,
+    ) -> Result<()> {
+        if cfg.mounts.is_empty() {
+            return Ok(());
+        }
+        let (paths, mounts) = (mgr.paths().clone(), cfg.mounts.clone());
+        match self
+            .run_detached_with_timeout("sandbox-mount-validate", NATIVE_MOUNT_VALIDATION_TIMEOUT, move || {
+                yori_sandbox::mounts::validate_pinned_mounts(&mounts, &paths).map_err(anyhow::Error::from)
+            })
+            .await
+        {
+            Some(res) => res,
+            None => {
+                self.ensure_sandbox_unsealed()?;
+                bail!("timed out validating sandbox mounts; remove inaccessible mounts and retry");
+            }
+        }
+    }
+
+    /// Run `SandboxManager::preflight_start` with a bounded detached wait so a
+    /// late-stalling network filesystem cannot hold `config_lock` or `worker_lock`
+    /// indefinitely.
+    pub(super) async fn preflight_start_bounded(&self, mgr: &Arc<SandboxManager>, cfg: &SandboxConfig) -> Result<()> {
+        self.preflight_start_within(mgr, cfg, NATIVE_MOUNT_VALIDATION_TIMEOUT).await
+    }
+
+    pub(super) async fn preflight_start_within(
+        &self,
+        mgr: &Arc<SandboxManager>,
+        cfg: &SandboxConfig,
+        timeout: Duration,
+    ) -> Result<()> {
+        let (m, check_cfg) = (mgr.clone(), cfg.clone());
+        match self
+            .run_detached_with_timeout("sandbox-preflight-start", timeout, move || {
+                m.preflight_start(&check_cfg).map_err(anyhow::Error::from)
+            })
+            .await
+        {
+            Some(res) => res,
+            None => {
+                self.ensure_sandbox_unsealed()?;
+                bail!("timed out during sandbox startup preflight; remove inaccessible mounts and retry");
             }
         }
     }

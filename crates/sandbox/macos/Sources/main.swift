@@ -182,6 +182,7 @@ struct YoriVmMain {
         check(vpnFilter.isBlocked(0xC633_6409), "split-tunnel VPN /24 route must be blocked")
         check(vpnFilter.isBlocked(0xCB00_712A), "split-tunnel VPN /32 host route must be blocked")
         check(!vpnFilter.isBlocked(0x0101_0101), "public internet must remain reachable under split-default routes")
+        IpFilter.runNormalizationSelfTest(check)
 
         // Single unpaired /1 VPN route and broad non-VPN static routes must still be blocked.
         let singleHalfRoutes = """
@@ -337,9 +338,7 @@ struct YoriVmMain {
         var swappedFailed = false
         do { try VmRunner.reverifyPinnedMounts([pinned]) } catch { swappedFailed = true }
         check(swappedFailed, "reverifyPinnedMounts must reject a different directory created at the same path")
-        runIpv4FragmentSelfTests()
-        runVmStateSelfTests()
-        UdpNat.runSelfTest(check)
+        runIpv4FragmentSelfTests(); runVmStateSelfTests(); UdpNat.runSelfTest(check)
         print("yori-vm self-test: ok")
     }
 

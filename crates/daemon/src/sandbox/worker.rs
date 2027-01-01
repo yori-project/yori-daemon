@@ -146,12 +146,11 @@ impl Daemon {
         &self,
         mgr: &Arc<SandboxManager>,
     ) -> Result<(SandboxConfig, tokio::sync::OwnedMutexGuard<()>)> {
-        let prepared = self.preflight_legacy_mounts_strict(mgr).await?;
+        let prepared = self.preflight_mounts_before_start_lock(mgr).await?;
         let cfg_guard = self.sandbox.config_lock.clone().lock_owned().await;
         let cfg = self.load_latest_config_with_prepared(mgr, prepared).await?;
         let _ = self.prepare_start_inputs(mgr).await?;
-        let (m, check_cfg) = (mgr.clone(), cfg.clone());
-        tokio::task::spawn_blocking(move || m.preflight_start(&check_cfg).map_err(anyhow::Error::from)).await??;
+        self.preflight_start_bounded(mgr, &cfg).await?;
         Ok((cfg, cfg_guard))
     }
 

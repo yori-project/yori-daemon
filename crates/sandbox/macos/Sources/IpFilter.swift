@@ -8,14 +8,31 @@ struct IpFilter: Equatable {
     struct Subnet: Equatable {
         let network: UInt32
         let mask: UInt32
+
+        func covers(_ other: Subnet) -> Bool {
+            mask != 0 && (mask & other.mask) == mask && (other.network & mask) == (network & mask)
+        }
     }
+
+    private static let staticBlockedSubnets: [Subnet] = [
+        Subnet(network: 0x0000_0000, mask: 0xFF00_0000), // 0.0.0.0/8
+        Subnet(network: 0x0A00_0000, mask: 0xFF00_0000), // 10.0.0.0/8
+        Subnet(network: 0x6440_0000, mask: 0xFFC0_0000), // 100.64.0.0/10 CGNAT / Tailscale
+        Subnet(network: 0x7F00_0000, mask: 0xFF00_0000), // 127.0.0.0/8 loopback
+        Subnet(network: 0xA9FE_0000, mask: 0xFFFF_0000), // 169.254.0.0/16 link-local / cloud metadata
+        Subnet(network: 0xAC10_0000, mask: 0xFFF0_0000), // 172.16.0.0/12
+        Subnet(network: 0xC000_0000, mask: 0xFFFF_FF00), // 192.0.0.0/24
+        Subnet(network: 0xC0A8_0000, mask: 0xFFFF_0000), // 192.168.0.0/16
+        Subnet(network: 0xC612_0000, mask: 0xFFFE_0000), // 198.18.0.0/15 benchmark
+        Subnet(network: 0xE000_0000, mask: 0xE000_0000), // 224.0.0.0/3 multicast + reserved + broadcast
+    ]
 
     let hostSubnets: [Subnet]
     let discoveryFailed: Bool
 
     init(hostSubnets: [Subnet]? = IpFilter.discoverHostSubnets()) {
         if let subnets = hostSubnets {
-            self.hostSubnets = subnets
+            self.hostSubnets = Self.normalizeHostSubnets(subnets)
             self.discoveryFailed = false
         } else {
             self.hostSubnets = []
@@ -23,26 +40,34 @@ struct IpFilter: Equatable {
         }
     }
 
+    private static func normalizeHostSubnets(_ raw: [Subnet]) -> [Subnet] {
+        let filtered = raw.compactMap { sub -> Subnet? in
+            guard sub.mask != 0 else { return nil }
+            let canonical = Subnet(network: sub.network & sub.mask, mask: sub.mask)
+            return staticBlockedSubnets.contains(where: { $0.covers(canonical) }) ? nil : canonical
+        }.sorted { lhs, rhs in
+            lhs.mask != rhs.mask ? lhs.mask < rhs.mask : lhs.network < rhs.network
+        }
+        var minimal: [Subnet] = []
+        for sub in filtered where !minimal.contains(where: { $0.covers(sub) }) {
+            minimal.append(sub)
+        }
+        return minimal
+    }
+
     /// Returns true when `ip` (host-order IPv4) must NEVER be reached from the VM.
     func isBlocked(_ ip: UInt32) -> Bool {
         if discoveryFailed { return true }
-        let a = (ip >> 24) & 0xFF
-        let b = (ip >> 16) & 0xFF
-        let c = (ip >> 8) & 0xFF
-        if a == 0 || a == 10 || a == 127 { return true }
-        if a == 100 && (b >= 64 && b <= 127) { return true }       // 100.64.0.0/10 CGNAT / Tailscale
-        if a == 169 && b == 254 { return true }                     // 169.254.0.0/16 link-local / cloud metadata
-        if a == 172 && (b >= 16 && b <= 31) { return true }         // 172.16.0.0/12
-        if a == 192 && b == 0 && c == 0 { return true }             // 192.0.0.0/24
-        if a == 192 && b == 168 { return true }                     // 192.168.0.0/16
-        if a == 198 && (b == 18 || b == 19) { return true }         // 198.18.0.0/15 benchmark
-        if a >= 224 { return true }                                 // multicast + reserved + broadcast
-        for sub in hostSubnets {
-            if sub.mask != 0 && (ip & sub.mask) == (sub.network & sub.mask) {
-                return true
-            }
-        }
-        return false
+        let host = Subnet(network: ip, mask: 0xFFFF_FFFF)
+        if Self.staticBlockedSubnets.contains(where: { $0.covers(host) }) { return true }
+        return hostSubnets.contains(where: { $0.covers(host) })
+    }
+
+    static func runNormalizationSelfTest(_ check: (Bool, String) -> Void) {
+        let eqA = IpFilter(hostSubnets: [.init(network: 0xC0A8_012A, mask: 0xFFFF_FFFF), .init(network: 0xC633_6400, mask: 0xFFFF_FF00)])
+        let eqB = IpFilter(hostSubnets: [.init(network: 0xC633_6499, mask: 0xFFFF_FFFF), .init(network: 0xC633_6400, mask: 0xFFFF_FF00), .init(network: 0x0A00_0005, mask: 0xFFFF_FFFF)])
+        let diff = IpFilter(hostSubnets: [.init(network: 0xCB00_7100, mask: 0xFFFF_FF00)])
+        check(eqA == eqB && eqA != diff, "normalized IpFilter must ignore redundant LAN/covered host routes and order")
     }
 
     /// Inspect a raw DNS wire response and check whether any answer A record

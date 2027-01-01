@@ -136,9 +136,13 @@ impl Daemon {
     }
 
     pub(super) async fn save_config_checked(&self, mgr: &Arc<SandboxManager>, next: SandboxConfig) -> Result<()> {
-        let m = mgr.clone();
-        let me = self.me.clone();
-        let _saved = tokio::task::spawn_blocking(move || validate_and_commit_config(&me, &m, next)).await??;
+        self.validate_native_mounts_bounded(mgr, &next).await?;
+        let (m, me) = (mgr.clone(), self.me.clone());
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            let d = ensure_unsealed_daemon(&me)?;
+            d.sandbox.commit_disk_if_unsealed(|| m.save_config_scalars_only(&next).map_err(anyhow::Error::from))
+        })
+        .await??;
         self.invalidate_config_rev();
         self.refresh_sandbox_from(mgr).await;
         self.sandbox.tell();
@@ -149,139 +153,6 @@ impl Daemon {
         self.sandbox.state.lock().unwrap().config_rev += 1;
     }
 
-    /// Wait up to 500 ms for the single coalesced mount diagnostics probe so
-    /// one-shot status queries see current mount problems without ever piling
-    /// up blocking tasks when a filesystem stalls.
-    pub(super) async fn probe_mount_diagnostics_bounded(&self, mgr: Arc<SandboxManager>) {
-        let mounts_snapshot = {
-            let s = self.sandbox.state.lock().unwrap();
-            if s.sealed || s.config.mounts.is_empty() {
-                return;
-            }
-            s.config.mounts.clone()
-        };
-        let mut rx = self.sandbox.mount_probe_done.subscribe();
-        self.spawn_mount_diagnostics_probe(mgr);
-        let settled = tokio::time::timeout(std::time::Duration::from_millis(500), async {
-            while !self.mount_probe_settled_for(&mounts_snapshot) {
-                if rx.changed().await.is_err() {
-                    break;
-                }
-            }
-        })
-        .await;
-        if settled.is_err() {
-            let mut s = self.sandbox.state.lock().unwrap();
-            if s.config.mounts == mounts_snapshot && s.mount_problems.is_empty() {
-                s.mount_problems = vec!["mount check timed out; verifying mounts in background".into()];
-                s.mount_problems_mounts = mounts_snapshot;
-                s.bump_rev();
-            }
-        }
-    }
-
-    fn mount_probe_settled_for(&self, mounts_snapshot: &[yori_sandbox::MountSpec]) -> bool {
-        let s = self.sandbox.state.lock().unwrap();
-        s.sealed
-            || s.config.mounts != mounts_snapshot
-            || (!s.mount_probe_in_flight && s.mount_problems_mounts == mounts_snapshot)
-    }
-
-    pub(super) fn spawn_mount_diagnostics_probe(&self, mgr: Arc<SandboxManager>) {
-        let Some(me) = self.me.upgrade() else { return };
-        {
-            let mut s = self.sandbox.state.lock().unwrap();
-            if s.config.mounts.is_empty() || s.sealed {
-                return;
-            }
-            if s.mount_probe_in_flight {
-                s.mount_probe_needs_rerun = true;
-                return;
-            }
-            (s.mount_probe_in_flight, s.mount_probe_needs_rerun) = (true, false);
-        }
-        tokio::spawn(async move { me.run_coalesced_mount_probe(mgr).await });
-    }
-
-    async fn run_coalesced_mount_probe(&self, mgr: Arc<SandboxManager>) {
-        loop {
-            let (cfg, mounts_snapshot) = {
-                let s = self.sandbox.state.lock().unwrap();
-                if s.sealed || s.config.mounts.is_empty() {
-                    break;
-                }
-                (s.config.clone(), s.config.mounts.clone())
-            };
-            let m = mgr.clone();
-            let Some(mount_problems) = self.run_mount_probe_detached(move || m.validate_mounts_problems(&cfg)).await
-            else {
-                break;
-            };
-            let (changed, rerun) = self.apply_mount_probe_result(mounts_snapshot, mount_problems);
-            self.sandbox.mount_probe_done.send_modify(|n| *n = n.wrapping_add(1));
-            if changed {
-                self.sandbox.tell();
-            }
-            if !rerun {
-                return;
-            }
-        }
-        let mut s = self.sandbox.state.lock().unwrap();
-        s.mount_probe_in_flight = false;
-        s.mount_probe_needs_rerun = false;
-        drop(s);
-        self.sandbox.mount_probe_done.send_modify(|n| *n = n.wrapping_add(1));
-    }
-
-    /// Run a read-only mount probe on a detached OS thread so a stalled
-    /// disconnected filesystem can never block Tokio runtime shutdown.
-    pub(super) async fn run_mount_probe_detached(
-        &self,
-        probe: impl FnOnce() -> Vec<String> + Send + 'static,
-    ) -> Option<Vec<String>> {
-        let (tx, mut rx) = tokio::sync::oneshot::channel();
-        let spawn = std::thread::Builder::new().name("sandbox-mount-probe".into()).spawn(move || {
-            let _ = tx.send(probe());
-        });
-        if spawn.is_err() {
-            return None;
-        }
-        let mut changed = self.sandbox.changed.subscribe();
-        while !self.sandbox.is_sealed() {
-            tokio::select! {
-                res = &mut rx => return res.ok(),
-                step = changed.changed() => if step.is_err() { return None },
-            }
-        }
-        None
-    }
-
-    fn apply_mount_probe_result(
-        &self,
-        checked_mounts: Vec<yori_sandbox::MountSpec>,
-        mount_problems: Vec<String>,
-    ) -> (bool, bool) {
-        let mut s = self.sandbox.state.lock().unwrap();
-        let mounts_changed = s.config.mounts != checked_mounts;
-        let changed = if mounts_changed {
-            false
-        } else {
-            let prev = std::mem::replace(&mut s.mount_problems, mount_problems);
-            s.mount_problems_mounts = checked_mounts;
-            let diff = prev != s.mount_problems;
-            if diff {
-                s.bump_rev();
-            }
-            diff
-        };
-        let rerun = !s.sealed && !s.config.mounts.is_empty() && (mounts_changed || s.mount_probe_needs_rerun);
-        if rerun {
-            s.mount_probe_needs_rerun = false;
-        } else {
-            s.mount_probe_in_flight = false;
-        }
-        (changed, rerun)
-    }
     pub(super) async fn patch_sandbox_enabled(&self, mgr: &Arc<SandboxManager>, enabled: bool) -> Result<()> {
         self.run_config_tx(mgr, move |d, m, mut next| {
             if next.enabled == enabled {
@@ -338,17 +209,6 @@ fn ensure_generation_for_mount(mgr: &SandboxManager, expected: Option<u64>) -> R
         anyhow::bail!("sandbox generation changed; refresh and retry mounting");
     }
     Ok(())
-}
-
-fn validate_and_commit_config(
-    me: &Weak<Daemon>,
-    mgr: &Arc<SandboxManager>,
-    next: SandboxConfig,
-) -> Result<SandboxConfig> {
-    let d = ensure_unsealed_daemon(me)?;
-    next.validate_pinned_mounts(mgr.paths())?;
-    d.sandbox.commit_disk_if_unsealed(|| mgr.save_config_scalars_only(&next).map_err(anyhow::Error::from))?;
-    Ok(next)
 }
 
 impl Daemon {

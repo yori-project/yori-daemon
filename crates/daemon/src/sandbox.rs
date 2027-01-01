@@ -7,6 +7,7 @@ mod adopt;
 mod config_rpc;
 mod conflict;
 mod convert;
+mod mount_probe;
 mod observer;
 mod op_state;
 mod paths;

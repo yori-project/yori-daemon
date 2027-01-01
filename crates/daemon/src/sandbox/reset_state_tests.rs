@@ -653,3 +653,108 @@ async fn remove_mount_repairs_pending_legacy_mount_and_watchers_only_see_refresh
     assert!(daemon.sandbox_snapshot().restart_needed);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn stalled_mount_probe_is_superseded_when_mounts_change_and_late_result_is_discarded() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-probe-supersede-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let mount_a = yori_sandbox::MountSpec::new(root.join("a"), "a".into());
+    let mount_b = yori_sandbox::MountSpec::new(root.join("b"), "b".into());
+
+    daemon.sandbox.state.lock().unwrap().config.mounts = vec![mount_a.clone()];
+    let gen1 = daemon.begin_mount_probe_generation().expect("first probe generation starts");
+    assert!(daemon.begin_mount_probe_generation().is_none(), "same mounts coalesce while in flight");
+
+    // Owner removes mount_a and switches to mount_b while gen1 is still stalled: gen2 must supersede.
+    daemon.sandbox.state.lock().unwrap().config.mounts = vec![mount_b.clone()];
+    let gen2 = daemon.begin_mount_probe_generation().expect("changed mounts must supersede stalled probe");
+    assert_ne!(gen1, gen2);
+    let (changed_b, rerun_b) = daemon.apply_mount_probe_result(gen2, vec![mount_b.clone()], vec!["b ok".into()]);
+    assert!((changed_b, rerun_b) == (true, false));
+
+    // Late result from stalled gen1 must be discarded without overwriting mount_b diagnostics.
+    let (changed_a, rerun_a) = daemon.apply_mount_probe_result(gen1, vec![mount_a], vec!["stale a".into()]);
+    assert!((changed_a, rerun_a) == (false, false));
+    assert_eq!(daemon.sandbox.state.lock().unwrap().mount_problems, vec!["b ok"]);
+
+    // Bounded worker cap prevents unbounded thread spawning when MAX_CONCURRENT_MOUNT_PROBES are stalled.
+    {
+        let mut s = daemon.sandbox.state.lock().unwrap();
+        s.mount_probe_in_flight = true;
+        s.active_mount_probes = super::mount_probe::MAX_CONCURRENT_MOUNT_PROBES;
+        s.config.mounts = vec![yori_sandbox::MountSpec::new(root.join("c"), "c".into())];
+    }
+    assert!(daemon.begin_mount_probe_generation().is_none(), "must respect MAX_CONCURRENT_MOUNT_PROBES cap");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+struct StalledPreflightProvider(std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>);
+impl yori_sandbox::SandboxProvider for StalledPreflightProvider {
+    fn recipe(&self) -> yori_sandbox::RecipeKind {
+        yori_sandbox::RecipeKind::MacOsVirtualization
+    }
+    fn is_supported(&self) -> bool {
+        true
+    }
+    fn status(&self) -> yori_sandbox::SandboxStatus {
+        yori_sandbox::SandboxStatus::off()
+    }
+    fn preflight_start(&self, _: &yori_sandbox::SandboxConfig) -> Result<(), yori_sandbox::SandboxError> {
+        if let Some(rx) = self.0.lock().unwrap().take() {
+            let _ = rx.recv();
+        }
+        Ok(())
+    }
+    fn start(
+        &self,
+        _: &yori_sandbox::SandboxConfig,
+        _: &yori_sandbox::HostIdentity,
+    ) -> Result<yori_sandbox::SandboxStatus, yori_sandbox::SandboxError> {
+        unreachable!()
+    }
+    fn stop(&self) -> Result<yori_sandbox::SandboxStatus, yori_sandbox::SandboxError> {
+        Ok(yori_sandbox::SandboxStatus::off())
+    }
+    fn reset(&self) -> Result<yori_sandbox::SandboxStatus, yori_sandbox::SandboxError> {
+        unreachable!()
+    }
+    fn repair_base_image(&self) -> Result<yori_sandbox::SandboxStatus, yori_sandbox::SandboxError> {
+        unreachable!()
+    }
+    fn clone_project(
+        &self,
+        _: &std::path::Path,
+        _: &str,
+        _: &yori_sandbox::CloneTarget,
+    ) -> Result<yori_sandbox::CloneOutcome, yori_sandbox::SandboxError> {
+        unreachable!()
+    }
+}
+
+#[tokio::test]
+async fn preflight_start_within_times_out_on_stalled_provider_without_blocking_handover() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-preflight-bound-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let paths = yori_sandbox::SandboxPaths::for_daemon(root.clone(), None, None, None, None);
+    let mgr = Arc::new(yori_sandbox::SandboxManager::with_provider(
+        paths,
+        Box::new(StalledPreflightProvider(std::sync::Mutex::new(Some(rx)))),
+    ));
+    let err = daemon
+        .preflight_start_within(&mgr, &yori_sandbox::SandboxConfig::default(), std::time::Duration::from_millis(50))
+        .await
+        .expect_err("stalled preflight_start must time out cleanly");
+    assert!(err.to_string().contains("timed out"), "unexpected error: {err}");
+    assert!(daemon.check_sandbox_idle_for_handover().is_ok());
+    let _ = tx.send(());
+    let _ = std::fs::remove_dir_all(&root);
+}
