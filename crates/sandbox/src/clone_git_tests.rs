@@ -219,3 +219,33 @@ fn git_clone_rejects_embedded_gitlink_without_gitmodules() {
     assert!(err.to_string().contains("gitlink"), "unexpected error: {err}");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn git_clone_packages_clean_split_index_repository() {
+    let root = std::env::temp_dir().join(format!("yori-sb-split-index-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let repo = root.join("repo");
+    let staging = root.join("staging");
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&staging).unwrap();
+    for args in [
+        &["init", "-q"][..],
+        &["config", "user.email", "t@e"],
+        &["config", "user.name", "T"],
+        &["update-index", "--split-index"],
+    ] {
+        assert!(Command::new("git").args(args).current_dir(&repo).status().unwrap().success());
+    }
+    fs::write(repo.join("hello.txt"), "split\n").unwrap();
+    assert!(Command::new("git").args(["add", "hello.txt"]).current_dir(&repo).status().unwrap().success());
+    assert!(Command::new("git").args(["commit", "-q", "-m", "init"]).current_dir(&repo).status().unwrap().success());
+    assert!(Command::new("git").args(["update-index", "--split-index"]).current_dir(&repo).status().unwrap().success());
+
+    let canonical = fs::canonicalize(&repo).unwrap();
+    let dir_fd = open_verified_source_dir(&canonical).unwrap();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let packed = package_host_project(&dir_fd, &canonical, &staging, "repo", Duration::from_secs(30), &cancel)
+        .expect("clean split-index repository must package cleanly");
+    assert!(packed.is_git && packed.path.is_file());
+    let _ = fs::remove_dir_all(&root);
+}

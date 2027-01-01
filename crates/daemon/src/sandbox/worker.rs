@@ -93,7 +93,10 @@ impl Daemon {
         if let Err(err) = self.verify_and_enroll_started(&mgr, ctx, status).await {
             return Err(self.stop_newly_spawned_on_error(&mgr, spawned_new, err).await);
         }
-        self.patch_sandbox_enabled(&mgr, true).await
+        if let Err(err) = self.patch_sandbox_enabled(&mgr, true).await {
+            bail!("sandbox started, but saving enabled=true failed: {err:#}");
+        }
+        Ok(())
     }
 
     async fn resolve_start_image(

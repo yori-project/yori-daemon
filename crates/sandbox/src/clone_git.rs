@@ -197,6 +197,13 @@ fn populate_synthetic_git_dir(
     };
     fs::write(dst.join("config"), config).map_err(|e| SandboxError::Io(format!("write isolated git config: {e}")))?;
     fs::write(dst.join("HEAD"), head_bytes).map_err(|e| SandboxError::Io(format!("write isolated git HEAD: {e}")))?;
+    link_git_entries(dst, git_fd, real_git)?;
+    link_optional_shared_indexes(dst, git_fd, real_git)?;
+    copy_optional_exclude(dst, git_fd)
+}
+
+#[cfg(unix)]
+fn link_git_entries(dst: &Path, git_fd: &File, real_git: &Path) -> Result<(), SandboxError> {
     for dir_name in ["objects", "refs"] {
         std::os::unix::fs::symlink(real_git.join(dir_name), dst.join(dir_name))
             .map_err(|e| SandboxError::Io(format!("link isolated git {dir_name}: {e}")))?;
@@ -207,7 +214,33 @@ fn populate_synthetic_git_dir(
                 .map_err(|e| SandboxError::Io(format!("link isolated git {name}: {e}")))?;
         }
     }
-    copy_optional_exclude(dst, git_fd)
+    Ok(())
+}
+
+#[cfg(unix)]
+fn link_optional_shared_indexes(dst: &Path, git_fd: &File, real_git: &Path) -> Result<(), SandboxError> {
+    let entries = fs::read_dir(real_git).map_err(|e| SandboxError::Io(format!("read {}: {e}", real_git.display())))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| SandboxError::Io(format!("read {}: {e}", real_git.display())))?;
+        let fname = entry.file_name();
+        let Some(name) = fname.to_str() else { continue };
+        if !is_shared_index_name(name) {
+            continue;
+        }
+        let cname = std::ffi::CString::new(name)
+            .map_err(|_| SandboxError::Config(format!("invalid shared index name '{name}'")))?;
+        if optional_entry_is_regular(git_fd, &cname, name)? {
+            std::os::unix::fs::symlink(real_git.join(name), dst.join(name))
+                .map_err(|e| SandboxError::Io(format!("link isolated git {name}: {e}")))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn is_shared_index_name(name: &str) -> bool {
+    name.strip_prefix("sharedindex.")
+        .is_some_and(|hex| matches!(hex.len(), 40 | 64) && hex.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 #[cfg(unix)]

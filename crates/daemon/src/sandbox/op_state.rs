@@ -112,7 +112,7 @@ async fn plan_reset_state_for_reservation(
     }
     let m = mgr.clone();
     let mut plan = tokio::task::spawn_blocking(move || plan_reset_intent(&m, expected_generation)).await??;
-    daemon.augment_reset_plan_with_sandbox_machines(&mut plan).await;
+    daemon.augment_reset_plan_with_sandbox_machines(&mut plan).await?;
     Ok(plan.state_to_commit)
 }
 

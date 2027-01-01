@@ -280,3 +280,81 @@ async fn legacy_sandbox_key_is_blocked_without_machine_entry_and_refused_reset_l
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn missing_active_and_corrupt_orphan_identity_still_cleans_sandbox_trust() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-orphan-trust-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let (sb_key, normal_key) = (DeviceKey::generate().unwrap().public(), DeviceKey::generate().unwrap().public());
+    daemon
+        .write_trust(move |t| {
+            t.set_sandbox_machine(sb_key, "Mac Sandbox", "127.0.0.1:41234", 1)?;
+            t.add_machine(normal_key, "build", &["10.0.0.2:4710".into()], yori_net::trust::Gives::Owner, 1)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mgr = daemon.sandbox_manager().unwrap();
+    let gen_dir = mgr.paths().generation_dir(1);
+    std::fs::create_dir_all(&gen_dir).unwrap();
+    std::fs::write(gen_dir.join("rootfs.img"), b"disk").unwrap();
+    std::fs::write(gen_dir.join("identity.json"), b"{corrupt").unwrap();
+
+    let mut plan = super::reset_state::PlannedReset {
+        generation: None,
+        is_legacy: false,
+        keys: Vec::new(),
+        state_to_commit: Some(super::reset_state::synthetic_recovery_reset_state(&mgr).unwrap()),
+        sweep_unidentified_sandbox_machines: true,
+        preserved_keys: Vec::new(),
+        preserved_has_unidentified: false,
+    };
+    daemon.augment_reset_plan_with_sandbox_machines(&mut plan).await.unwrap();
+    assert_eq!(plan.keys, vec![sb_key]);
+    assert!(!plan.keys.contains(&normal_key));
+    assert!(matches!(
+        plan.state_to_commit.unwrap().intent,
+        Some(yori_sandbox::LifecycleIntent::Resetting { ref extra_public_keys, .. })
+            if extra_public_keys.contains(&sb_key.to_string())
+    ));
+    let mk_scoped = |preserved_keys, preserved_has_unidentified| super::reset_state::PlannedReset {
+        generation: Some(1),
+        is_legacy: false,
+        keys: Vec::new(),
+        state_to_commit: None,
+        sweep_unidentified_sandbox_machines: true,
+        preserved_keys,
+        preserved_has_unidentified,
+    };
+    let mut scoped = mk_scoped(vec![sb_key], false);
+    daemon.augment_reset_plan_with_sandbox_machines(&mut scoped).await.unwrap();
+    assert!(scoped.keys.is_empty(), "preserved generation key must not be retired");
+    assert!(daemon.augment_reset_plan_with_sandbox_machines(&mut mk_scoped(Vec::new(), true)).await.is_err());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn patch_sandbox_enabled_after_start_skips_unrelated_mount_revalidation() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-enable-mount-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let yori_home = root.join("home");
+    std::fs::create_dir_all(&yori_home).unwrap();
+    let mut cfg =
+        Config::new(Some(yori_home.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = yori_home;
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let mgr = daemon.sandbox_manager().unwrap();
+    let missing_dir = root.join("missing-mount-dir");
+    std::fs::create_dir_all(&missing_dir).unwrap();
+    let mut bad_mount_cfg = yori_sandbox::SandboxConfig { enabled: false, ..Default::default() };
+    bad_mount_cfg.mounts.push(yori_sandbox::MountSpec { host_path: missing_dir.clone(), guest_name: "missing".into() });
+    mgr.save_config(&bad_mount_cfg).unwrap();
+    std::fs::remove_dir(&missing_dir).unwrap();
+    daemon.patch_sandbox_enabled(&mgr, true).await.unwrap();
+    assert!(mgr.load_config().0.enabled);
+    let _ = std::fs::remove_dir_all(&root);
+}

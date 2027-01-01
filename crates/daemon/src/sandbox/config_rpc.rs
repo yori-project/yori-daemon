@@ -217,11 +217,9 @@ impl Daemon {
             return Ok(());
         }
         next.enabled = enabled;
-        if enabled {
-            self.save_config_checked(mgr, next).await
-        } else {
-            self.save_config_scalars_checked(mgr, next).await
-        }
+        // Toggle only `enabled` without revalidating unrelated mount paths that
+        // may have changed while the VM was starting or stopping.
+        self.save_config_scalars_checked(mgr, next).await
     }
 }
 

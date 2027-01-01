@@ -46,6 +46,8 @@ pub(super) struct PlannedReset {
     pub keys: Vec<yori_net::PublicKey>,
     pub state_to_commit: Option<ActiveState>,
     pub sweep_unidentified_sandbox_machines: bool,
+    pub preserved_keys: Vec<yori_net::PublicKey>,
+    pub preserved_has_unidentified: bool,
 }
 
 pub(super) fn plan_reset_intent(mgr: &SandboxManager, expected_generation: Option<u64>) -> Result<PlannedReset> {
@@ -75,6 +77,8 @@ pub(super) fn plan_reset_intent(mgr: &SandboxManager, expected_generation: Optio
     let sweep_unscoped = is_orphan_sweep || generation.is_none() || expected_generation.is_none();
     let (extra_public_keys, sweep_generations) =
         resolve_reset_sweep(mgr, &active, sweep_unscoped, primary_str.as_deref())?;
+    let (preserved_keys, preserved_has_unidentified) =
+        preserved_generations_scope(mgr, generation, &sweep_generations)?;
     let unidentified = (generation.is_some() && primary_str.is_none())
         || sweep_generations.iter().any(|&g| mgr.generation_public_key(g).is_none());
     let state_to_commit = generation.or_else(|| sweep_generations.last().copied()).map(|gen_id| {
@@ -88,7 +92,35 @@ pub(super) fn plan_reset_intent(mgr: &SandboxManager, expected_generation: Optio
         active
     });
     let keys = dedup_parsed_keys(primary_str.into_iter().chain(extra_public_keys));
-    Ok(PlannedReset { generation, is_legacy, keys, state_to_commit, sweep_unidentified_sandbox_machines: unidentified })
+    Ok(PlannedReset {
+        generation,
+        is_legacy,
+        keys,
+        state_to_commit,
+        sweep_unidentified_sandbox_machines: unidentified,
+        preserved_keys,
+        preserved_has_unidentified,
+    })
+}
+
+fn preserved_generations_scope(
+    mgr: &SandboxManager,
+    active_gen: Option<u64>,
+    sweep_gens: &[u64],
+) -> Result<(Vec<yori_net::PublicKey>, bool)> {
+    let all = yori_sandbox::instance::try_find_existing_generations(&mgr.paths().instance_root())?;
+    let (mut keys, mut has_unidentified) = (Vec::new(), false);
+    for g in all {
+        if active_gen == Some(g) || sweep_gens.contains(&g) {
+            continue;
+        }
+        match mgr.generation_public_key(g).and_then(|s| yori_sandbox::parse_public_key(&s).ok()) {
+            Some(key) if !keys.contains(&key) => keys.push(key),
+            Some(_) => {}
+            None => has_unidentified = true,
+        }
+    }
+    Ok((keys, has_unidentified))
 }
 
 fn plan_missing_metadata_reset(mgr: &SandboxManager, expected_generation: Option<u64>) -> Result<PlannedReset> {
@@ -113,6 +145,8 @@ fn plan_missing_metadata_reset(mgr: &SandboxManager, expected_generation: Option
         keys,
         state_to_commit,
         sweep_unidentified_sandbox_machines: unidentified,
+        preserved_keys: Vec::new(),
+        preserved_has_unidentified: false,
     })
 }
 
@@ -147,7 +181,7 @@ impl Daemon {
     ) -> Result<()> {
         let m = mgr.clone();
         let mut plan = tokio::task::spawn_blocking(move || plan_reset_intent(&m, expected_generation)).await??;
-        self.augment_reset_plan_with_sandbox_machines(&mut plan).await;
+        self.augment_reset_plan_with_sandbox_machines(&mut plan).await?;
         self.ensure_no_host_grants_for_reset(&plan.keys).await
     }
 
@@ -158,7 +192,7 @@ impl Daemon {
             bail!("sandbox reset is not supported on this host");
         }
         let mut plan = plan_reset_intent(&mgr, expected_generation)?;
-        self.augment_reset_plan_with_sandbox_machines(&mut plan).await;
+        self.augment_reset_plan_with_sandbox_machines(&mut plan).await?;
         self.ensure_no_host_grants_for_reset(&plan.keys).await?;
         let cfg_guard = self.sandbox.config_lock.lock().await;
         self.sandbox.commit_disk_if_unsealed(|| commit_reset_intent(&mgr, &plan))?;
