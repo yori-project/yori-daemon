@@ -202,6 +202,49 @@ fn prepare_launch_files_checks_host_key_compat_before_growing_disk() {
     let _ = fs::remove_dir_all(&root);
 }
 
+#[test]
+fn prepare_launch_files_checks_pinned_mounts_before_growing_disk() {
+    let root = std::env::temp_dir().join(format!("yori-sb-mount-before-grow-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let paths = SandboxPaths::for_daemon(root.join("yori"), None, None, Some(root.clone()), None);
+    let gen1 = paths.generation_dir(1);
+    fs::create_dir_all(SandboxPaths::seed_dir_in(&gen1)).unwrap();
+    let disk = SandboxPaths::disk_image_in(&gen1);
+    fs::File::create(&disk).unwrap().set_len(2 * 1024 * 1024 * 1024).unwrap();
+    let proj = root.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    let mut pinned_cfg = crate::SandboxConfig { disk_gib: 16, ..crate::SandboxConfig::default() };
+    pinned_cfg.add_mount(proj.clone(), &paths).unwrap();
+    fs::rename(&proj, root.join("proj-old")).unwrap();
+    fs::create_dir_all(&proj).unwrap();
+    let image_v3 = crate::image::VerifiedImageSnapshot::unverified_for_test(crate::image::BaseImageLayout {
+        version: "0.3.0-debian12".into(),
+        kernel: root.join("vmlinux"),
+        initrd: root.join("initrd"),
+        rootfs: root.join("rootfs"),
+    });
+    let host = crate::provider::HostIdentity {
+        public_key: yori_net::DeviceKey::generate().unwrap().public().to_string(),
+        host_name: "mac".into(),
+        linux_daemon_bin: None,
+    };
+    let swap_err = crate::macos_runtime::prepare_launch_files(
+        crate::macos_runtime::LaunchSpecInput {
+            paths: &paths,
+            dir: &gen1,
+            generation: 1,
+            config: &pinned_cfg,
+            image: &image_v3,
+            control_socket: SandboxPaths::control_socket_in(&gen1),
+        },
+        &host,
+    )
+    .expect_err("swapped pinned mount must fail before growing disk.img");
+    assert!(swap_err.to_string().contains("different directory"), "unexpected error: {swap_err}");
+    assert_eq!(fs::metadata(&disk).unwrap().len(), 2 * 1024 * 1024 * 1024);
+    let _ = fs::remove_dir_all(&root);
+}
+
 #[cfg(unix)]
 #[test]
 fn validate_mounts_problems_reports_redirected_symlink_mount() {

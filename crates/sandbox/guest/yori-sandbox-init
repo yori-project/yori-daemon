@@ -135,8 +135,9 @@ def _pump_stream_read(sel: selectors.BaseSelector, key: selectors.SelectorKey, o
         if len(st["err"]) < MAX_CAPTURE_ERR: st["err"].extend(chunk[: MAX_CAPTURE_ERR - len(st["err"])])
         return
     if on_line is None:
-        if len(st["out"]) < MAX_CAPTURE_OUT: st["out"].extend(chunk[: MAX_CAPTURE_OUT - len(st["out"])])
-        return
+        if len(st["out"]) + len(chunk) > MAX_CAPTURE_OUT:
+            st["abort"] = "guest command stdout exceeds 1 MiB limit"; return
+        st["out"].extend(chunk); return
     st["out"].extend(chunk)
     while (nl := st["out"].find(sep)) != -1:
         line = bytes(st["out"][:nl]); del st["out"][: nl + 1]

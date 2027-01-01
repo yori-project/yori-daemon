@@ -213,12 +213,24 @@ _REF_BATCH_SIZE = 32
 _MIN_LOOSE_REF_BYTES = 41
 
 
-def _build_branch_updates(refs_stdout: bytes | str | None, heads_stdout: bytes | str | None) -> list[tuple[bytes, bytes]]:
-    existing = {r for r in clone_base._raw_output(heads_stdout).split(b"\n") if r}
-    updates = []
-    for rec in clone_base._raw_output(refs_stdout).split(b"\n"):
-        if b" " not in rec:
-            continue
+def _stream_git_lines(staging_fd: int, run_as_yori: Callable, args: list[str], dl: float, fail_msg: str) -> tuple[list[bytes] | None, str | None]:
+    lines: list[bytes] = []
+    def on_rec(raw: bytes | str) -> str | None:
+        if not raw: return None
+        if len(lines) >= clone_base.MAX_ARCHIVE_MEMBERS: return "expanded git checkout exceeds 2 GiB limit"
+        lines.append(clone_base._raw_output(raw)); return None
+    res = clone_base._run_bounded(run_as_yori, args, dl, {"cwd_fd": staging_fd, "on_line": on_rec})
+    if res.returncode != 0: return None, clone_base._safe_text(res.stderr) or fail_msg
+    if not lines and res.stdout:
+        for rec in clone_base._raw_output(res.stdout).split(b"\n"):
+            if err := on_rec(rec): return None, err
+    return lines, None
+
+
+def _build_branch_updates(ref_lines: list[bytes], head_lines: list[bytes]) -> list[tuple[bytes, bytes]]:
+    existing, updates = set(head_lines), []
+    for rec in ref_lines:
+        if b" " not in rec: continue
         oid, branch = rec.split(b" ", 1)
         if branch and branch != b"HEAD" and branch not in existing:
             updates.append((branch, b"create refs/heads/" + branch + b"\x00" + oid + b"\x00"))
@@ -252,30 +264,23 @@ def _restore_head_ref(staging_fd: int, run_as_yori: Callable, dl: float, head_re
 def _apply_branch_chunk(staging_fd: int, run_as_yori: Callable, dl: float, chunk: list[bytes], fsize_limit: int) -> str | None:
     opts = {"cwd_fd": staging_fd, "input_bytes": b"".join(chunk), "fsize_limit": max(0, fsize_limit)}
     upd = clone_base._run_bounded(run_as_yori, ["git", "-c", "core.logAllRefUpdates=false", "-C", "project", "update-ref", "--stdin", "-z"], dl, opts)
-    if upd.returncode == 0:
-        return None
+    if upd.returncode == 0: return None
     return "expanded git checkout exceeds 2 GiB limit" if _is_fsize_error(upd) else (clone_base._safe_text(upd.stderr) or "git branch restore failed")
 
 
 def _file_size_at(staging_fd: int, rel_path: str) -> int:
-    try:
-        return max(0, os.lstat(rel_path, dir_fd=staging_fd).st_size)
-    except OSError:
-        return 0
+    try: return max(0, os.lstat(rel_path, dir_fd=staging_fd).st_size)
+    except OSError: return 0
 
 
 def _git_ref_store_bytes(staging_fd: int, limit: int) -> int | None:
     total = _file_size_at(staging_fd, "project/.git/packed-refs")
     for sub in ("project/.git/refs", "project/.git/reftable"):
-        if total > limit:
-            return None
-        try:
-            os.lstat(sub, dir_fd=staging_fd)
-        except OSError:
-            continue
+        if total > limit: return None
+        try: os.lstat(sub, dir_fd=staging_fd)
+        except OSError: continue
         sz = clone_base._dir_size_at(staging_fd, sub, limit - total)
-        if sz is None:
-            return None
+        if sz is None: return None
         total += sz
     return None if total > limit else total
 
@@ -317,19 +322,14 @@ def _apply_branch_updates(staging_fd: int, run_as_yori: Callable, records: list[
 
 def _restore_bundle_branches(staging_fd: int, run_as_yori: Callable, used: int, limit_dl: tuple[int, float], head_ref: str | None = None) -> str | None:
     _max_expanded, dl = limit_dl
-    cwd = {"cwd_fd": staging_fd}
-    refs = clone_base._run_bounded(run_as_yori, ["git", "-C", "project", "for-each-ref", "--format=%(objectname) %(refname:lstrip=3)", "refs/remotes/origin"], dl, cwd)
-    if refs.returncode != 0:
-        return clone_base._safe_text(refs.stderr) or "git for-each-ref failed"
-    heads = clone_base._run_bounded(run_as_yori, ["git", "-C", "project", "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"], dl, cwd)
-    if heads.returncode != 0:
-        return clone_base._safe_text(heads.stderr) or "git heads listing failed"
-    if records := _build_branch_updates(refs.stdout, heads.stdout):
-        if err := _apply_branch_updates(staging_fd, run_as_yori, records, used, limit_dl):
-            return err
-    rem = clone_base._run_bounded(run_as_yori, ["git", "-C", "project", "remote", "remove", "origin"], dl, cwd)
-    if rem.returncode != 0:
-        return clone_base._safe_text(rem.stderr) or "git remote remove origin failed"
+    ref_lines, err = _stream_git_lines(staging_fd, run_as_yori, ["git", "-C", "project", "for-each-ref", "--format=%(objectname) %(refname:lstrip=3)", "refs/remotes/origin"], dl, "git for-each-ref failed")
+    if err is not None or ref_lines is None: return err or "git for-each-ref failed"
+    head_lines, err = _stream_git_lines(staging_fd, run_as_yori, ["git", "-C", "project", "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"], dl, "git heads listing failed")
+    if err is not None or head_lines is None: return err or "git heads listing failed"
+    if records := _build_branch_updates(ref_lines, head_lines):
+        if err := _apply_branch_updates(staging_fd, run_as_yori, records, used, limit_dl): return err
+    rem = clone_base._run_bounded(run_as_yori, ["git", "-C", "project", "remote", "remove", "origin"], dl, {"cwd_fd": staging_fd})
+    if rem.returncode != 0: return clone_base._safe_text(rem.stderr) or "git remote remove origin failed"
     return _restore_head_ref(staging_fd, run_as_yori, dl, head_ref)
 
 

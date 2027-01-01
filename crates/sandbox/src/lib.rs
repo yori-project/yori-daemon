@@ -314,7 +314,7 @@ impl SandboxManager {
     }
     /// Check local startup prerequisites before downloading a base image.
     pub fn preflight_start(&self, config: &SandboxConfig) -> Result<(), SandboxError> {
-        config.validate(&self.paths)?;
+        config.validate_pinned_mounts(&self.paths)?;
         self.provider.preflight_start(config)
     }
     /// Ensure the signed base image is present and verified locally.
@@ -339,7 +339,7 @@ impl SandboxManager {
         host: &HostIdentity,
         on_progress: &mut dyn FnMut(SandboxProgress),
     ) -> Result<SandboxStatus, SandboxError> {
-        config.validate(&self.paths)?;
+        config.validate_pinned_mounts(&self.paths)?;
         self.provider.start_with_progress(config, host, on_progress)
     }
 
@@ -349,7 +349,7 @@ impl SandboxManager {
         req: StartRequest<'_>,
         on_progress: &mut dyn FnMut(SandboxProgress),
     ) -> Result<SandboxStatus, SandboxError> {
-        req.config.validate(&self.paths)?;
+        req.config.validate_pinned_mounts(&self.paths)?;
         self.provider.start_prepared_with_progress(req, on_progress)
     }
 

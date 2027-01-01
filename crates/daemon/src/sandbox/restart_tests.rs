@@ -271,17 +271,12 @@ async fn restart_honors_permission_revocation_made_during_vm_stop() {
     let (yori_home, proj) = (root.join("yori"), root.join("proj"));
     std::fs::create_dir_all(&yori_home).unwrap();
     std::fs::create_dir_all(&proj).unwrap();
-    let canon_proj = std::fs::canonicalize(&proj).unwrap();
     let paths = yori_sandbox::SandboxPaths::for_daemon(yori_home.clone(), None, None, Some(root.clone()), None);
     std::fs::create_dir_all(paths.sandbox_root()).unwrap();
-    std::fs::write(
-        paths.config_file(),
-        format!(
-            "enabled = true\nnetwork = \"full\"\n[[mounts]]\nhost_path = \"{}\"\nguest_name = \"proj\"\n",
-            canon_proj.display()
-        ),
-    )
-    .unwrap();
+    let mut initial =
+        yori_sandbox::SandboxConfig { enabled: true, network: yori_sandbox::NetworkMode::Full, ..Default::default() };
+    initial.add_mount(proj, &paths).unwrap();
+    initial.save(&paths.config_file()).unwrap();
 
     let mut cfg =
         Config::new(Some(yori_home.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());

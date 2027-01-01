@@ -254,8 +254,7 @@ impl SandboxProvider for MacOsVirtualizationProvider {
     }
     fn preflight_start(&self, config: &SandboxConfig) -> Result<(), SandboxError> {
         self.require_supported()?;
-        config.validate(&self.paths)?;
-        crate::macos_runtime::canonicalize_and_validate_mounts(&config.mounts, &self.paths)?;
+        config.validate_pinned_mounts(&self.paths)?;
         locate_verified_helper_for(self.paths.updater_dir.as_deref(), &self.paths.yori_home)?;
         let state = self.inspect_state()?;
         preflight_active_state(&self.paths, &state, config.disk_gib)?;

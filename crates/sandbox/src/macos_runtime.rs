@@ -1,5 +1,4 @@
-//! Runtime validation, base-image resolution, and live identity verification
-//! helpers shared by the macOS virtualization provider.
+//! Runtime validation, base-image resolution, and live identity helpers for macOS.
 
 use crate::config::{MountSpec, NetworkMode, SandboxConfig, SandboxPaths, atomic_write_private};
 use crate::identity::{IdentityLoad, derive_key_fingerprint};
@@ -16,8 +15,7 @@ pub(crate) fn is_non_symlink_socket(path: &Path) -> bool {
     let Ok(meta) = fs::symlink_metadata(path) else { return false };
     #[cfg(unix)]
     {
-        use std::os::unix::fs::FileTypeExt;
-        meta.file_type().is_socket()
+        std::os::unix::fs::FileTypeExt::is_socket(&meta.file_type())
     }
     #[cfg(not(unix))]
     {
@@ -45,8 +43,7 @@ pub(crate) fn status_from_reply(paths: &SandboxPaths, state: &ActiveState, reply
         cfg.network = NetworkMode::Offline;
     }
     let wanted_hash = boot_config_hash(&cfg);
-    // Legacy supervisors omitting `config_hash` cannot prove their running
-    // mounts/network/resources match saved config, so require a restart.
+    // Legacy supervisors omitting `config_hash` cannot prove live mounts/network/resources match.
     let restart_needed = reply.config_hash.as_deref().is_none_or(|running| running != wanted_hash);
     let mut status = match reply.phase.as_str() {
         "running" => match reply.endpoint() {
@@ -106,6 +103,7 @@ pub(crate) struct LaunchSpecInput<'a> {
 
 pub(crate) fn prepare_launch_files(input: LaunchSpecInput<'_>, host: &HostIdentity) -> Result<PathBuf, SandboxError> {
     SandboxPaths::validate_control_socket_path(input.dir)?;
+    input.config.validate_pinned_mounts(input.paths)?;
     crate::image::create_private_dir(input.dir)?;
     crate::clone_pack::try_sweep_abandoned_clone_staging(&input.dir.join("staging"));
     create_config_if_absent(&input.paths.config_file(), input.config)?;
@@ -353,13 +351,14 @@ fn open_new_private_file(path: &Path) -> std::io::Result<fs::File> {
 }
 
 fn write_and_sync_file(mut file: fs::File, path: &Path, bytes: &[u8]) -> Result<(), SandboxError> {
-    use std::io::Write;
-    file.write_all(bytes).map_err(|e| SandboxError::Io(format!("write {}: {e}", path.display())))?;
+    std::io::Write::write_all(&mut file, bytes)
+        .map_err(|e| SandboxError::Io(format!("write {}: {e}", path.display())))?;
     file.sync_all().map_err(|e| SandboxError::Io(format!("sync {}: {e}", path.display())))?;
     path.parent().map_or(Ok(()), crate::config::sync_dir)
 }
 
 pub(crate) use crate::macos_locks::{StopTarget, stop_all_generations_in, stop_state_supervisors, stop_supervisor_in};
+pub(crate) use crate::reset_fs::remove_generation_files;
 
 pub(crate) fn reset_state_in(
     paths: &SandboxPaths,
@@ -397,4 +396,3 @@ pub(crate) fn clear_reset_state(state: &mut ActiveState) {
     (state.active_generation, state.legacy_dir, state.intent, state.enrolled_public_key, state.format) =
         (None, None, None, None, crate::instance::InstanceFormat::LegacyDirectBoot);
 }
-pub(crate) use crate::reset_fs::remove_generation_files;

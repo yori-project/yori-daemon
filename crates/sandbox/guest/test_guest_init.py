@@ -1364,6 +1364,63 @@ class StagedArchiveCloneTests(unittest.TestCase):
         self.assertFalse(parsed["ok"])
         self.assertTrue(parsed["error"])
 
+        # Non-streamed stdout overflow must fail closed instead of silently truncating.
+        over = init_mod.subprocess.Popen(
+            [sys.executable, "-c", "import sys; sys.stdout.write('A' * 1_200_000)"],
+            stdout=init_mod.subprocess.PIPE,
+            stderr=init_mod.subprocess.PIPE,
+            text=False,
+        )
+        over_res = init_mod._communicate_bounded(over, ["over"], 5.0, {})
+        self.assertNotEqual(over_res.returncode, 0)
+        self.assertIn("exceeds", over_res.stderr)
+
+        # Streaming git for-each-ref must preserve every branch even when output exceeds MAX_CAPTURE_OUT.
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst = os.path.join(tmp, "src"), os.path.join(tmp, "dst")
+            bundle = os.path.join(tmp, "repo.bundle")
+            os.makedirs(src)
+            git = lambda *a: init_mod.subprocess.run(["git", "-C", src, *a], check=True, capture_output=True)
+            git("init", "-q")
+            git("config", "user.email", "t@e")
+            git("config", "user.name", "T")
+            with open(os.path.join(src, "f.txt"), "w", encoding="utf-8") as f:
+                f.write("ok\n")
+            git("add", "f.txt")
+            git("commit", "-q", "-m", "init")
+            head = git("rev-parse", "HEAD").stdout.decode().strip()
+            upd = "".join(f"create refs/heads/branch-long-name-{i:04d}-{'x'*40} {head}\n" for i in range(120))
+            init_mod.subprocess.run(["git", "-C", src, "update-ref", "--stdin"], input=upd.encode(), check=True)
+            git("bundle", "create", bundle, "--all")
+
+            orig_cap = init_mod.MAX_CAPTURE_OUT
+            init_mod.MAX_CAPTURE_OUT = 1024
+            try:
+                def run_local(cmd, capture=False, timeout=None, opts=None):
+                    o = opts or {}
+                    cwd_fd = o.get("cwd_fd")
+                    p = init_mod.subprocess.Popen(
+                        init_mod._wrap_child_exec(cmd, cwd_fd, o.get("fsize_limit")),
+                        stdin=init_mod.subprocess.PIPE if o.get("input_bytes") is not None else None,
+                        stdout=init_mod.subprocess.PIPE,
+                        stderr=init_mod.subprocess.PIPE,
+                        text=False,
+                        pass_fds=(cwd_fd,) if cwd_fd is not None else (),
+                    )
+                    return init_mod._communicate_bounded(p, cmd, timeout, o)
+
+                reply = init_mod.vsock._clone_git_bundle(bundle, dst, run_local)
+            finally:
+                init_mod.MAX_CAPTURE_OUT = orig_cap
+            self.assertTrue(reply["ok"], f"clone with >MAX_CAPTURE_OUT refs failed: {reply}")
+            got = init_mod.subprocess.run(
+                ["git", "-C", dst, "for-each-ref", "--format=%(refname:short)", "refs/heads"],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.splitlines()
+            self.assertGreaterEqual(len(got), 121, f"expected all 120+ branches preserved, got {len(got)}")
+
 
 if __name__ == "__main__":
     unittest.main()
