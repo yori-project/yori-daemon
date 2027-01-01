@@ -167,8 +167,10 @@ fn is_owned_staging_git_dir(path: &Path, name: &str) -> bool {
         return false;
     }
     let marker = path.join(CLONE_STAGING_MARKER);
-    fs::symlink_metadata(&marker).is_ok_and(|m| m.file_type().is_file())
-        && fs::read(&marker).is_ok_and(|bytes| bytes == CLONE_STAGING_MARKER_CONTENT)
+    matches!(
+        crate::paths::read_regular_text_bounded(&marker, CLONE_STAGING_MARKER_CONTENT.len() as u64),
+        Ok(Some(text)) if text.as_bytes() == CLONE_STAGING_MARKER_CONTENT
+    )
 }
 
 /// Open the validated canonical project folder without following symlinks

@@ -282,6 +282,9 @@ fn lock_and_sweep_clone_staging_reclaims_owned_artifacts_and_preserves_unrelated
     .unwrap();
     fs::create_dir_all(staging.join(".git-safe-888-2")).unwrap();
     fs::write(staging.join(".git-safe-888-2/keep.txt"), b"unmarked").unwrap();
+    fs::create_dir_all(staging.join(".git-safe-777-3")).unwrap();
+    fs::write(staging.join(".git-safe-777-3").join(crate::clone_git::CLONE_STAGING_MARKER), vec![b'X'; 65_536])
+        .unwrap();
     fs::write(staging.join(".yori-clone-999-1.bundle"), b"stale").unwrap();
     fs::write(staging.join(".git-status-999-1"), b"status").unwrap();
     fs::write(staging.join("user-notes.bundle"), b"keep").unwrap();
@@ -302,6 +305,7 @@ fn lock_and_sweep_clone_staging_reclaims_owned_artifacts_and_preserves_unrelated
     assert!(!staging.join(".git-status-999-1").exists());
     assert!(staging.join("user-notes.bundle").is_file(), "unrelated files must be preserved");
     assert!(staging.join(".git-safe-888-2/keep.txt").is_file(), "unmarked dir must be preserved");
+    assert!(staging.join(".git-safe-777-3").is_dir(), "oversized staging marker must be left untouched");
 
     // While active_lock is held, a non-blocking startup sweep must NOT delete an in-flight archive.
     fs::write(staging.join(".yori-clone-42-0.tar.gz"), b"active").unwrap();

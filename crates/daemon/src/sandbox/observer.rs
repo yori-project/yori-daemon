@@ -252,6 +252,7 @@ impl Daemon {
             .or_else(|| loaded.live.live_policy.clone())
             .or_else(|| loaded.live.endpoint.as_ref().map(SandboxLivePolicy::from_endpoint));
         s.live = loaded.live;
+        s.bump_rev();
         RefreshApply::Applied(adopt)
     }
 }

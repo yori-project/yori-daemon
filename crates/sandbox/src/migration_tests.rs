@@ -110,7 +110,9 @@ fn completed_migration_never_reimports_obsolete_legacy_config_when_config_delete
     let mgr = crate::SandboxManager::for_host(paths.clone());
     let state = mgr.active_state().unwrap();
     assert!(!state.legacy_config_pending);
-    assert_eq!(mgr.load_config_fast().0.network, crate::config::NetworkMode::Full);
+    let imported = mgr.load_config_fast().0;
+    assert_eq!(imported.network, crate::config::NetworkMode::Full);
+    assert!(imported.validate_pinned_mounts(&paths).is_ok(), "migrated legacy mount must be pinned");
 
     // Owner later hardens to offline, removes mounts, and config.toml is deleted.
     fs::remove_file(paths.config_file()).unwrap();
@@ -525,5 +527,57 @@ fn repaired_pending_legacy_config_is_shown_by_load_config_fast_before_start() {
     assert_eq!(no_disk_cfg.network, crate::config::NetworkMode::Offline);
     assert_eq!(no_disk_problems.len(), 1, "unexpected problems: {no_disk_problems:?}");
     assert!(no_disk_problems[0].contains("could not be imported"));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn legacy_migration_pins_valid_mounts_and_rejects_symlink_or_missing_mounts() {
+    let root = std::env::temp_dir().join(format!("yori-sb-leg-mount-pin-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let (yori_home, cfg_home, proj, sym_proj) =
+        (root.join("yori-home"), root.join("cfg-home"), root.join("proj"), root.join("sym-proj"));
+    for d in [&cfg_home, &proj] {
+        fs::create_dir_all(d).unwrap();
+    }
+    std::os::unix::fs::symlink(&proj, &sym_proj).unwrap();
+    let paths = SandboxPaths::for_daemon(yori_home, None, Some(cfg_home.clone()), Some(root.clone()), None);
+    let mgr = crate::SandboxManager::for_host(paths.clone());
+
+    // Symlinked legacy mount must be rejected without writing config.toml.
+    fs::write(
+        cfg_home.join("sandbox.toml"),
+        format!("[[mounts]]\nhost_path = \"{}\"\nguest_name = \"sym\"\n", sym_proj.display()),
+    )
+    .unwrap();
+    assert!(mgr.active_state().is_err());
+    assert!(!paths.config_file().exists());
+    assert!(mgr.validate_mounts_problems(&mgr.load_config_fast().0).iter().any(|p| p.contains("symlink")));
+
+    // Missing legacy mount must also be rejected without writing config.toml.
+    fs::write(
+        cfg_home.join("sandbox.toml"),
+        format!("[[mounts]]\nhost_path = \"{}\"\nguest_name = \"gone\"\n", root.join("missing").display()),
+    )
+    .unwrap();
+    assert!(mgr.active_state().is_err());
+    assert!(!paths.config_file().exists());
+
+    // Valid unpinned v0.2.x legacy mount is canonicalized, pinned, and usable on start & subsequent saves.
+    fs::write(
+        cfg_home.join("sandbox.toml"),
+        format!("[[mounts]]\nhost_path = \"{}\"\nguest_name = \"proj\"\n", proj.display()),
+    )
+    .unwrap();
+    assert!(mgr.validate_mounts_problems(&mgr.load_config_fast().0).is_empty());
+    let _ = mgr.active_state().unwrap();
+    let migrated = mgr.load_config_for_mutation().unwrap();
+    assert_eq!(migrated.mounts.len(), 1);
+    assert!(migrated.mounts[0].host_dev.is_some() && migrated.mounts[0].host_ino.is_some());
+    assert!(migrated.validate_pinned_mounts(&paths).is_ok());
+    let mut resaved = migrated.clone();
+    resaved.mounts[0].host_dev = None;
+    resaved.mounts[0].host_ino = None;
+    assert!(resaved.pin_mounts_against(&migrated.mounts, &paths).is_ok());
     let _ = fs::remove_dir_all(&root);
 }

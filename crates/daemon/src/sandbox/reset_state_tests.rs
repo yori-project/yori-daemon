@@ -491,3 +491,43 @@ async fn refresh_sandbox_snapshot_retries_when_lifecycle_rev_advances_mid_refres
     drop(s);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn sandbox_snapshot_advances_state_rev_atomically_before_tell() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-atomic-rev-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let before = daemon.sandbox_snapshot();
+    let revs = {
+        let s = daemon.sandbox.state.lock().unwrap();
+        (s.config_rev, s.lifecycle_rev)
+    };
+    let sb_key = DeviceKey::generate().unwrap().public();
+    let ep = yori_sandbox::SandboxEndpoint {
+        public_key: sb_key.to_string(),
+        fingerprint: sb_key.fingerprint().hex(),
+        udp_addr: "127.0.0.1:41234".into(),
+        network: Some(yori_sandbox::NetworkMode::Offline),
+        pid: 77,
+        effective_cpus: Some(4),
+        effective_memory_mib: Some(4096),
+        target_memory_mib: Some(4096),
+        effective_mounts: Some(Vec::new()),
+        effective_rosetta: Some(false),
+        rosetta_warning: None,
+        network_warning: None,
+    };
+    // Apply new state WITHOUT calling tell(); a concurrent snapshot must already see a strictly newer state_rev.
+    let _ = daemon.apply_refreshed_state(loaded_running_state(revs, 1, ep), None, None);
+    let after = daemon.sandbox_snapshot();
+    assert!(
+        after.state_rev > before.state_rev,
+        "snapshot after state mutation must advance state_rev atomically before tell(): {} -> {}",
+        before.state_rev,
+        after.state_rev
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

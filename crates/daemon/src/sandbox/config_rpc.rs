@@ -147,7 +147,7 @@ impl Daemon {
         }
         s.config = cfg;
         s.problems.clear();
-        s.config_rev += 1;
+        s.bump_config();
     }
 
     /// Wait up to 500 ms for the single coalesced mount diagnostics probe so
@@ -176,6 +176,7 @@ impl Daemon {
             if s.config.mounts == mounts_snapshot && s.mount_problems.is_empty() {
                 s.mount_problems = vec!["mount check timed out; verifying mounts in background".into()];
                 s.mount_problems_mounts = mounts_snapshot;
+                s.bump_rev();
             }
         }
     }
@@ -268,7 +269,11 @@ impl Daemon {
         } else {
             let prev = std::mem::replace(&mut s.mount_problems, mount_problems);
             s.mount_problems_mounts = checked_mounts;
-            prev != s.mount_problems
+            let diff = prev != s.mount_problems;
+            if diff {
+                s.bump_rev();
+            }
+            diff
         };
         let rerun = !s.sealed && !s.config.mounts.is_empty() && (mounts_changed || s.mount_probe_needs_rerun);
         if rerun {

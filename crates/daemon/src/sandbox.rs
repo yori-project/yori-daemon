@@ -20,6 +20,7 @@ mod reset_state_tests;
 mod restart;
 #[cfg(test)]
 mod restart_tests;
+mod runtime;
 #[cfg(test)]
 mod tests;
 mod trust;
@@ -29,6 +30,7 @@ use crate::Daemon;
 use crate::conn::Conn;
 use crate::task_guard::TaskGuard;
 use anyhow::{Result, bail};
+use runtime::SandboxRuntime;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -36,9 +38,7 @@ use tokio::sync::watch;
 use yori_net::PublicKey;
 use yori_proto::sandbox::{Ask, Reply, State as ProtoState};
 use yori_proto::{Refusal, ServerMsg, capability};
-use yori_sandbox::{
-    ActiveState, RecipeKind, SandboxConfig, SandboxManager, SandboxPhase, SandboxProgress, SandboxStatus,
-};
+use yori_sandbox::SandboxManager;
 
 pub(crate) struct Sandbox {
     state: Mutex<SandboxRuntime>,
@@ -60,84 +60,12 @@ pub(super) struct AuthenticatedEndpoint {
     pub udp_addr: String,
 }
 
-pub(super) struct SandboxRuntime {
-    manager: Option<Arc<SandboxManager>>,
-    recipe: RecipeKind,
-    supported: bool,
-    config: SandboxConfig,
-    config_rev: u64,
-    lifecycle_rev: u64,
-    refresh_seq: u64,
-    applied_refresh_seq: u64,
-    problems: Vec<String>,
-    migration_problems: Vec<String>,
-    mount_problems: Vec<String>,
-    mount_problems_mounts: Vec<yori_sandbox::MountSpec>,
-    mount_probe_in_flight: bool,
-    mount_probe_needs_rerun: bool,
-    active: ActiveState,
-    live: SandboxStatus,
-    live_policy: Option<yori_sandbox::SandboxLivePolicy>,
-    verified: Option<(String, String)>,
-    legacy_sandbox_key: Option<PublicKey>,
-    host_grant_warning_keys: Vec<PublicKey>,
-    authenticated: Option<AuthenticatedEndpoint>,
-    last_live_verified: Option<std::time::Instant>,
-    reverify_in_flight: bool,
-    auth_failure: Option<(SandboxPhase, String)>,
-    persist_failure: Option<String>,
-    auth_in_flight: Option<String>,
-    auth_failed_endpoint: Option<String>,
-    auth_retry_after: Option<std::time::Instant>,
-    busy: bool,
-    active_reset_scope: Option<op_state::ActionScope>,
-    active_reset_reservation: Option<yori_sandbox::ExpectedResetWipe>,
-    progress: Option<SandboxProgress>,
-    next_op_id: u64,
-    sealed: bool,
-}
-
 impl Default for Sandbox {
     fn default() -> Self {
         let recipe = yori_sandbox::host_recipe();
         let supported = yori_sandbox::is_host_supported();
         Self {
-            state: Mutex::new(SandboxRuntime {
-                manager: None,
-                recipe,
-                supported,
-                config: SandboxConfig::default(),
-                config_rev: 0,
-                lifecycle_rev: 0,
-                refresh_seq: 0,
-                applied_refresh_seq: 0,
-                problems: Vec::new(),
-                migration_problems: Vec::new(),
-                mount_problems: Vec::new(),
-                mount_problems_mounts: Vec::new(),
-                mount_probe_in_flight: false,
-                mount_probe_needs_rerun: false,
-                active: ActiveState::default(),
-                live: SandboxStatus::off(),
-                live_policy: None,
-                verified: None,
-                legacy_sandbox_key: None,
-                host_grant_warning_keys: Vec::new(),
-                authenticated: None,
-                last_live_verified: None,
-                reverify_in_flight: false,
-                auth_failure: None,
-                persist_failure: None,
-                auth_in_flight: None,
-                auth_failed_endpoint: None,
-                auth_retry_after: None,
-                busy: false,
-                active_reset_scope: None,
-                active_reset_reservation: None,
-                progress: None,
-                next_op_id: 1,
-                sealed: false,
-            }),
+            state: Mutex::new(SandboxRuntime::new(recipe, supported)),
             changed: watch::channel(1).0,
             initialized: watch::channel(true).0,
             mount_probe_done: watch::channel(0).0,
@@ -165,6 +93,7 @@ impl Sandbox {
         let mgr = {
             let mut s = self.state.lock().unwrap();
             s.sealed = true;
+            s.bump_rev();
             s.manager.clone()
         };
         if let Some(m) = mgr {
@@ -201,8 +130,22 @@ impl Sandbox {
     pub(crate) fn is_sealed(&self) -> bool {
         self.state.lock().unwrap().sealed
     }
+    fn set_state<R>(&self, f: impl FnOnce(&mut SandboxRuntime) -> R) -> R {
+        let mut s = self.state.lock().unwrap();
+        let out = f(&mut s);
+        s.bump_rev();
+        out
+    }
     fn tell(&self) {
-        self.changed.send_modify(|n| *n += 1);
+        let rev = self.state.lock().unwrap().state_rev;
+        self.changed.send_if_modified(|cur| {
+            if *cur < rev {
+                *cur = rev;
+                true
+            } else {
+                false
+            }
+        });
     }
     async fn wait_initialized(&self) {
         let mut rx = self.initialized.subscribe();
@@ -228,6 +171,7 @@ impl Daemon {
             let mut s = self.sandbox.state.lock().unwrap();
             (s.recipe, s.supported, s.active, s.verified, s.manager) =
                 (mgr.recipe(), mgr.is_supported(), initial_active, initial_verified, Some(mgr.clone()));
+            s.bump_rev();
         }
         self.reconcile_legacy_sandbox_classification(&mgr).await;
         if let Some(me) = self.me.upgrade() {
@@ -359,7 +303,8 @@ impl Daemon {
     }
 
     pub(super) fn sandbox_snapshot(&self) -> ProtoState {
-        let (state_rev, s) = (*self.sandbox.changed.borrow(), self.sandbox.state.lock().unwrap());
+        let s = self.sandbox.state.lock().unwrap();
+        let state_rev = s.state_rev;
         let mut all_problems = s.problems.clone();
         for p in s.migration_problems.iter().chain(s.mount_problems.iter()) {
             if !all_problems.contains(p) {

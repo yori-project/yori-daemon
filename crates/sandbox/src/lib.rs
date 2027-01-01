@@ -237,10 +237,16 @@ impl SandboxManager {
     /// including pinned canonical-path checks so redirected symlinks surface
     /// before restart.
     pub fn validate_mounts_problems(&self, cfg: &SandboxConfig) -> Vec<String> {
+        let pending_legacy = legacy_config::has_pending_legacy_config(&self.paths).unwrap_or(false);
         cfg.mounts
             .iter()
             .filter_map(|m| {
-                mounts::validate_pinned_mount(m, &self.paths).err().map(|e| format!("mount '{}': {e}", m.guest_name))
+                let res = if pending_legacy && m.host_dev.is_none() && m.host_ino.is_none() {
+                    legacy_config::validate_pending_legacy_mount(m, &self.paths).map(|_| ())
+                } else {
+                    mounts::validate_pinned_mount(m, &self.paths).map(|_| ())
+                };
+                res.err().map(|e| format!("mount '{}': {e}", m.guest_name))
             })
             .collect()
     }

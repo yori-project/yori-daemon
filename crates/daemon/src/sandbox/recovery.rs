@@ -141,11 +141,9 @@ impl Daemon {
         };
         let (gen_keys, scan_err) = mgr.scan_persisted_generation_keys();
         if let Some(err) = scan_err {
-            let mut s = self.sandbox.state.lock().unwrap();
-            let msg = format!("sandbox generation directory scan incomplete ({err}); inspect sandbox folder");
-            if !s.migration_problems.contains(&msg) {
-                s.migration_problems.push(msg);
-            }
+            self.sandbox.state.lock().unwrap().push_migration_problem(format!(
+                "sandbox generation directory scan incomplete ({err}); inspect sandbox folder"
+            ));
         }
         let mut all_keys = Vec::new();
         for k in active_key
@@ -180,7 +178,7 @@ impl Daemon {
             let hex = key.fingerprint().hex();
             let mut s = self.sandbox.state.lock().unwrap();
             if !s.migration_problems.iter().any(|p| p.contains("non-loopback addresses")) {
-                s.migration_problems.push(format!(
+                s.push_migration_problem(format!(
                     "legacy sandbox key {hex} has non-loopback addresses in trust.json; hiding non-loopback routes in memory until cleaned up"
                 ));
             }
@@ -191,7 +189,7 @@ impl Daemon {
             && let Err(err) = self.write_trust(move |t| t.set_machine_sandbox(&key, true)).await
         {
             log!(self.config.log, "yori: failed to persist legacy sandbox classification in trust.json: {err:#}");
-            self.sandbox.state.lock().unwrap().migration_problems.push(format!(
+            self.sandbox.state.lock().unwrap().push_migration_problem(format!(
                 "could not persist legacy sandbox classification in trust.json ({err:#}); keeping sandbox guardrails active in memory"
             ));
         }
@@ -208,7 +206,7 @@ impl Daemon {
             s.host_grant_warning_keys.push(*key);
         }
         if !s.migration_problems.iter().any(|p| p.contains(&hex) && p.contains("host device or session-member")) {
-            s.migration_problems.push(format!(
+            s.push_migration_problem(format!(
                 "sandbox key {hex} also has a host device or session-member grant; inbound host access is blocked — remove that grant with `yori trust rm {hex}`"
             ));
         }
@@ -304,7 +302,7 @@ impl Daemon {
         (s.live.phase, s.live.detail, s.live.endpoint) = (SandboxPhase::RecoveryRequired, Some(msg), None);
         s.active.active_operation = None;
         s.active.last_operation = Some(outcome);
-        s.lifecycle_rev += 1;
+        s.bump_lifecycle();
     }
 
     /// Never commit `trust.json` without live QUIC proof-of-possession; keep

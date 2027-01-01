@@ -18,11 +18,13 @@ impl Daemon {
             .filter(|k| self.store(|t| t.device(k).is_some() || t.member(k).is_some()).unwrap_or(true))
             .collect();
         let mut s = self.sandbox.state.lock().unwrap();
+        let prev_probs = s.migration_problems.len();
         s.host_grant_warning_keys = still_conflicting.clone();
         s.migration_problems.retain(|p| {
             !p.contains("host device or session-member")
                 || still_conflicting.iter().any(|k| p.contains(&k.fingerprint().hex()))
         });
+        let mut changed = s.migration_problems.len() != prev_probs;
         let active_still_conflicting = match failed_endpoint_key(s.auth_failed_endpoint.as_deref()) {
             Some(ep_key) => still_conflicting.iter().any(|k| k.to_string() == ep_key),
             None => !still_conflicting.is_empty(),
@@ -36,6 +38,10 @@ impl Daemon {
             if s.live.phase == SandboxPhase::IdentityMismatch {
                 s.live.phase = SandboxPhase::Authenticating;
             }
+            changed = true;
+        }
+        if changed {
+            s.bump_rev();
         }
     }
 
@@ -57,6 +63,7 @@ impl Daemon {
         if s.live.phase == SandboxPhase::Error {
             s.live.phase = SandboxPhase::Authenticating;
         }
+        s.bump_rev();
     }
 
     pub(super) fn record_auth_failure(&self, phase: SandboxPhase, detail: String) {
@@ -74,7 +81,7 @@ impl Daemon {
             s.live_policy = Some(yori_sandbox::SandboxLivePolicy::from_endpoint(ep));
         }
         (s.live.phase, s.live.detail, s.live.endpoint) = (phase, Some(detail), None);
-        s.lifecycle_rev += 1;
+        s.bump_lifecycle();
         drop(s);
         self.sandbox.tell();
     }
@@ -82,7 +89,7 @@ impl Daemon {
     pub(super) fn invalidate_sandbox_auth(&self) {
         let mut s = self.sandbox.state.lock().unwrap();
         (s.authenticated, s.last_live_verified) = (None, None);
-        s.lifecycle_rev += 1;
+        s.bump_lifecycle();
     }
 }
 
@@ -113,11 +120,14 @@ impl Daemon {
             let mut changed = false;
             if s.authenticated.as_ref().is_some_and(|a| &a.public_key == key) {
                 (s.authenticated, changed) = (None, true);
-                s.lifecycle_rev += 1;
+                s.bump_lifecycle();
             }
             let prev_len = s.migration_problems.len();
             s.migration_problems.retain(|p| !(p.contains(&hex) && p.contains("non-loopback addresses")));
-            changed |= s.migration_problems.len() != prev_len;
+            if s.migration_problems.len() != prev_len {
+                changed = true;
+                s.bump_rev();
+            }
             changed |= clear_matching_machine_collision_state(&mut s, key, &key_str);
             changed
         };
@@ -178,7 +188,7 @@ impl Daemon {
                     (s.authenticated, s.last_live_verified, s.verified) = (None, None, None);
                     (s.live.phase, s.live.detail) =
                         (SandboxPhase::Authenticating, Some(format!("sandbox guest re-verification failed: {err:#}")));
-                    s.lifecycle_rev += 1;
+                    s.bump_lifecycle();
                     true
                 }
                 _ => false,
@@ -198,7 +208,7 @@ impl Daemon {
                 (s.authenticated, s.last_live_verified, s.verified) = (None, None, None);
                 (s.live.phase, s.live.detail) =
                     (SandboxPhase::Authenticating, Some(format!("sandbox guest re-verification failed: {err:#}")));
-                s.lifecycle_rev += 1;
+                s.bump_lifecycle();
                 true
             }
         };
@@ -236,6 +246,6 @@ fn clear_matching_machine_collision_state(s: &mut SandboxRuntime, key: &PublicKe
         s.live.phase = SandboxPhase::Authenticating;
         s.live.detail = Some("conflicting machine entry removed; retrying sandbox verification".into());
     }
-    s.lifecycle_rev += 1;
+    s.bump_lifecycle();
     true
 }

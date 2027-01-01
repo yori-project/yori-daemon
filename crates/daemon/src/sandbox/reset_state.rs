@@ -329,7 +329,7 @@ impl Daemon {
         self.wipe_generation_serialized(&mgr, exec.expected_wipe, Some(outcome)).await?;
         let mut s = self.sandbox.state.lock().unwrap();
         (s.authenticated, s.auth_failure, s.auth_failed_endpoint) = (None, None, None);
-        s.lifecycle_rev += 1;
+        s.bump_lifecycle();
         drop(s);
         if let Some(err) = save_err {
             bail!("sandbox disk reset, but saving enabled=false failed: {err:#}");

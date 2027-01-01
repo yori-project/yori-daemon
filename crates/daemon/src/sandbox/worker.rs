@@ -42,7 +42,7 @@ impl Daemon {
         s.auth_failure = None;
         s.auth_failed_endpoint = None;
         s.active = committed;
-        s.lifecycle_rev += 1;
+        s.bump_lifecycle();
         Ok(op_id)
     }
 
@@ -137,7 +137,7 @@ impl Daemon {
         if !cfg.enabled || !p.is_file() || matches!(SandboxConfig::load_strict_detailed(&p), Ok(Some((_, false)))) {
             self.save_config_checked(mgr, cfg.clone()).await?;
         } else {
-            self.sandbox.state.lock().unwrap().config = cfg.clone();
+            self.sandbox.set_state(|s| s.config = cfg.clone());
         }
         Ok(cfg)
     }
@@ -220,7 +220,7 @@ impl Daemon {
         let m = mgr.clone();
         let active =
             tokio::task::spawn_blocking(move || m.inspect_active_state().map_err(anyhow::Error::from)).await??;
-        self.sandbox.state.lock().unwrap().active = active.clone();
+        self.sandbox.set_state(|s| s.active = active.clone());
         if matches!(active.intent, Some(LifecycleIntent::Resetting { .. })) {
             bail!("previous sandbox disk reset did not finish; run Reset disk to complete recovery");
         }
@@ -288,7 +288,7 @@ impl Daemon {
             let mut s = self.sandbox.state.lock().unwrap();
             (s.live, s.live_policy, s.authenticated, s.verified, s.auth_failure, s.auth_failed_endpoint) =
                 (stopped, None, None, None, None, None);
-            s.lifecycle_rev += 1;
+            s.bump_lifecycle();
         }
         self.sandbox.tell();
         Ok(())
@@ -364,25 +364,25 @@ impl Daemon {
             s.active.active_operation = None;
             s.active.last_operation = Some(outcome);
         }
-        s.lifecycle_rev += 1;
+        s.bump_lifecycle();
     }
 
     pub(super) fn set_sandbox_progress(&self, progress: SandboxProgress) {
-        let mut s = self.sandbox.state.lock().unwrap();
-        let can_start = s.live.phase != SandboxPhase::Running
-            && !matches!(s.active.active_operation, Some((_, OperationKind::RepairImage)));
-        let next_phase = match progress.stage {
-            ProgressStage::Stopping | ProgressStage::Resetting => Some(SandboxPhase::Stopping),
-            ProgressStage::Authenticating if can_start => Some(SandboxPhase::Authenticating),
-            ProgressStage::Cloning => None,
-            _ if can_start => Some(SandboxPhase::Starting),
-            _ => None,
-        };
-        if let Some(phase) = next_phase {
-            (s.live.phase, s.live.endpoint) = (phase, None);
-        }
-        s.progress = Some(progress);
-        drop(s);
+        self.sandbox.set_state(|s| {
+            let can_start = s.live.phase != SandboxPhase::Running
+                && !matches!(s.active.active_operation, Some((_, OperationKind::RepairImage)));
+            let next_phase = match progress.stage {
+                ProgressStage::Stopping | ProgressStage::Resetting => Some(SandboxPhase::Stopping),
+                ProgressStage::Authenticating if can_start => Some(SandboxPhase::Authenticating),
+                ProgressStage::Cloning => None,
+                _ if can_start => Some(SandboxPhase::Starting),
+                _ => None,
+            };
+            if let Some(phase) = next_phase {
+                (s.live.phase, s.live.endpoint) = (phase, None);
+            }
+            s.progress = Some(progress);
+        });
         self.sandbox.tell();
     }
 }

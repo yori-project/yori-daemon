@@ -151,6 +151,7 @@ impl Daemon {
             let mut s = self.sandbox.state.lock().unwrap();
             s.auth_retry_after = Some(Instant::now() + ADOPTED_AUTH_RETRY_BACKOFF);
             s.live.detail = Some(format!("retrying sandbox verification: {msg}"));
+            s.bump_rev();
             drop(s);
             self.sandbox.tell();
         }
@@ -207,7 +208,7 @@ impl Daemon {
         {
             let mut s = self.sandbox.state.lock().unwrap();
             s.busy = true;
-            s.lifecycle_rev += 1;
+            s.bump_lifecycle();
         }
         self.sandbox.tell();
         let conn = conn.clone();
@@ -293,7 +294,7 @@ impl Drop for CloneBusyGuard<'_> {
     fn drop(&mut self) {
         let mut s = self.daemon.sandbox.state.lock().unwrap();
         s.busy = false;
-        s.lifecycle_rev += 1;
+        s.bump_lifecycle();
         drop(s);
         self.daemon.sandbox.tell();
         self.daemon.ensure_supervisor_observer();

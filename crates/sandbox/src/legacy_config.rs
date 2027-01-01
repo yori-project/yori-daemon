@@ -67,9 +67,42 @@ pub(crate) fn import_legacy_config_if_needed(
     if !inspect_config_entry(&legacy_cfg)? {
         return Ok(false);
     }
-    let cfg = parse_legacy_config(&legacy_cfg, has_existing_disk).map_err(SandboxError::Config)?;
+    let mut cfg = parse_legacy_config(&legacy_cfg, has_existing_disk).map_err(SandboxError::Config)?;
+    pin_legacy_mounts(&mut cfg, paths)?;
     cfg.save(&dst)?;
     Ok(true)
+}
+
+/// Validate a single unpinned mount from a pending v0.2.x `sandbox.toml` using
+/// the same rules as one-time migration (must be an accessible non-symlinked
+/// directory outside protected paths).
+pub(crate) fn validate_pending_legacy_mount(
+    mount: &crate::config::MountSpec,
+    paths: &SandboxPaths,
+) -> Result<(std::path::PathBuf, u64, u64), SandboxError> {
+    let meta = fs::symlink_metadata(&mount.host_path).map_err(|e| {
+        SandboxError::Config(format!("legacy mount '{}' is not accessible: {e}", mount.host_path.display()))
+    })?;
+    if meta.file_type().is_symlink() {
+        return Err(SandboxError::Config(format!(
+            "legacy mount '{}' is a symlink; update or remove it in sandbox.toml before migrating",
+            mount.host_path.display()
+        )));
+    }
+    let canonical = crate::mounts::validate_mount(mount, paths)?;
+    let (dev, ino) = crate::mounts::dir_identity(&canonical)?;
+    Ok((canonical, dev, ino))
+}
+
+fn pin_legacy_mounts(cfg: &mut SandboxConfig, paths: &SandboxPaths) -> Result<(), SandboxError> {
+    for mount in &mut cfg.mounts {
+        if mount.host_dev.is_none() && mount.host_ino.is_none() {
+            let (canonical, dev, ino) = validate_pending_legacy_mount(mount, paths)?;
+            mount.host_path = canonical;
+            (mount.host_dev, mount.host_ino) = (Some(dev), Some(ino));
+        }
+    }
+    crate::mounts::validate_pinned_mounts(&cfg.mounts, paths)
 }
 
 fn inspect_pending_legacy_config(

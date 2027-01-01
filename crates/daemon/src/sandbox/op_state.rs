@@ -225,7 +225,7 @@ fn save_reservation_checked(
     if let Err(rb_err) = rollback {
         let why = format!("failed to durably roll back sandbox reservation: {rb_err:#}");
         crate::log::log!(d.config.log, "yori: {why}");
-        d.sandbox.state.lock().unwrap().persist_failure = Some(why);
+        d.sandbox.set_state(|s| s.persist_failure = Some(why));
         d.sandbox.tell();
     }
     Err(err)

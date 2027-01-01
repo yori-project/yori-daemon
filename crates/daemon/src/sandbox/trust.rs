@@ -199,7 +199,7 @@ impl Daemon {
             s.authenticated = Some(auth);
             s.last_live_verified = Some(Instant::now());
             s.auth_failure = None;
-            s.lifecycle_rev += 1;
+            s.bump_lifecycle();
             Ok(())
         })
     }
@@ -330,7 +330,7 @@ impl Daemon {
                 s.verified = None;
             }
             if had_state {
-                s.lifecycle_rev += 1;
+                s.bump_lifecycle();
             }
             had_state
         };
