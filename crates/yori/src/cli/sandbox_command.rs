@@ -95,6 +95,7 @@ pub enum MountSubcommand {
     /// Remove a mounted folder by its guest name.
     Rm {
         /// Guest folder name shown in `yori sandbox status`.
+        #[arg(allow_hyphen_values = true)]
         guest_name: String,
     },
 }

@@ -154,27 +154,41 @@ pub(crate) fn ensure_unredirected_native_root(paths: &crate::config::SandboxPath
     Ok(())
 }
 
+/// Verify that `default_dir` (and its `instances`/`sandbox` parents when named
+/// as such) are unredirected real directories before creating locks.
+pub(crate) fn ensure_unredirected_native_instance_root(default_dir: &Path) -> Result<(), SandboxError> {
+    let mut chain = Vec::with_capacity(3);
+    if let Some(instances) = default_dir.parent().filter(|p| p.file_name() == Some(std::ffi::OsStr::new("instances"))) {
+        if let Some(sandbox) = instances.parent().filter(|p| p.file_name() == Some(std::ffi::OsStr::new("sandbox"))) {
+            chain.push((sandbox, "sandbox root"));
+        }
+        chain.push((instances, "sandbox instances directory"));
+    }
+    chain.push((default_dir, "sandbox instance directory"));
+    for (p, label) in chain {
+        if !check_native_dir(p, label)? {
+            break;
+        }
+    }
+    Ok(())
+}
+
 /// Verify that `dir` (and its `default`/`instances`/`sandbox` parents when
 /// present) are unredirected real directories. Returns `Ok(false)` when absent.
 pub(crate) fn ensure_unredirected_native_gen_dir(dir: &Path) -> Result<bool, SandboxError> {
-    let mut chain = Vec::with_capacity(4);
     if let Some(default_dir) = dir.parent().filter(|p| p.file_name() == Some(std::ffi::OsStr::new("default"))) {
-        if let Some(instances) =
-            default_dir.parent().filter(|p| p.file_name() == Some(std::ffi::OsStr::new("instances")))
-        {
-            if let Some(sandbox) = instances.parent().filter(|p| p.file_name() == Some(std::ffi::OsStr::new("sandbox")))
-            {
-                chain.push((sandbox, "sandbox root"));
-            }
-            chain.push((instances, "sandbox instances directory"));
-        }
-        chain.push((default_dir, "sandbox instance directory"));
+        ensure_unredirected_native_instance_root(default_dir)?;
     }
-    chain.push((dir, "sandbox generation directory"));
-    for (p, label) in chain {
-        if !check_native_dir(p, label)? {
-            return Ok(false);
-        }
+    let meta = match fs::symlink_metadata(dir) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(SandboxError::Io(format!("inspect sandbox generation {}: {e}", dir.display()))),
+    };
+    if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+        return Err(SandboxError::RecoveryRequired(format!(
+            "refusing to use symlinked or non-directory sandbox generation {}",
+            dir.display()
+        )));
     }
     Ok(true)
 }

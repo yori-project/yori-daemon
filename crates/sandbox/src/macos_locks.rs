@@ -37,6 +37,7 @@ pub(crate) fn acquire_instance_lock_cancellable(
     cancelled: &AtomicBool,
     timeout: Duration,
 ) -> Result<InstanceLock, SandboxError> {
+    crate::reset_fs::ensure_unredirected_native_instance_root(dir)?;
     create_private_dir(dir)?;
     let lock_path = dir.join("sandbox.lock");
     let file = fs::OpenOptions::new()

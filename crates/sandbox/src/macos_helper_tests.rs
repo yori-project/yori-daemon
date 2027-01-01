@@ -441,3 +441,41 @@ fn redirected_native_dir_and_live_socket_without_vm_lock_fail_closed() {
     assert!(sock.exists(), "live control.sock must not be removed");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn redirected_sandbox_root_active_gen_lock_and_non_ascii_mount_names_are_safe() {
+    let root = std::env::temp_dir().join(format!("yori-sb-iso-mount-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let (other_home, scratch_home) = (root.join("other"), root.join("scratch"));
+    let other_sb = other_home.join("sandbox");
+    fs::create_dir_all(&other_sb).unwrap();
+    fs::write(other_sb.join("config.toml"), "network = \"offline\"\n").unwrap();
+    fs::create_dir_all(&scratch_home).unwrap();
+    std::os::unix::fs::symlink(&other_sb, scratch_home.join("sandbox")).unwrap();
+    let scratch_paths = crate::SandboxPaths::for_daemon(scratch_home.clone(), None, None, Some(root.clone()), None);
+    let mgr = crate::SandboxManager::for_host(scratch_paths.clone());
+    assert!(mgr.load_config_for_mutation().is_err(), "must reject redirected sandbox root before config mutation");
+    assert!(mgr.save_config_scalars_only(&crate::SandboxConfig::default()).is_err());
+    assert!(mgr.acquire_instance_lock().is_err(), "must reject symlinked root before creating sandbox.lock");
+    assert!(!other_sb.join("instances/default/sandbox.lock").exists());
+
+    // Symlinked active gen-1 with existing active.json must fail with RecoveryRequired.
+    let sym_home = root.join("sym-gen");
+    let sym_paths = crate::SandboxPaths::for_daemon(sym_home.clone(), None, None, Some(root.clone()), None);
+    let external_gen = root.join("external-gen");
+    fs::create_dir_all(&external_gen).unwrap();
+    fs::create_dir_all(sym_paths.instance_root()).unwrap();
+    std::os::unix::fs::symlink(&external_gen, sym_paths.generation_dir(1)).unwrap();
+    crate::ActiveState { active_generation: Some(1), next_generation: 2, ..Default::default() }
+        .save(&sym_paths.active_state_file())
+        .unwrap();
+    assert!(matches!(crate::inspect_active_state(&sym_paths, |_| false), Err(SandboxError::RecoveryRequired(_))));
+
+    // Non-ASCII folder name must never derive a leading-hyphen mount name.
+    let jp = root.join("日本");
+    fs::create_dir_all(&jp).unwrap();
+    let mut cfg = crate::SandboxConfig::default();
+    let spec = cfg.add_mount(jp, &sym_paths).unwrap();
+    assert!(!spec.guest_name.starts_with('-'), "derived mount name must not start with '-': {}", spec.guest_name);
+    let _ = fs::remove_dir_all(&root);
+}

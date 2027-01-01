@@ -280,6 +280,7 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         self.launch_new_supervisor(&mut state, req, on_progress)
     }
     fn stop(&self) -> Result<SandboxStatus, SandboxError> {
+        crate::reset_fs::ensure_unredirected_native_root(&self.paths)?;
         let _lock = self.instance_lock()?;
         match self.inspect_state() {
             Ok(state) => stop_state_supervisors(&self.paths, &state, CONTROL_TIMEOUT).map(|()| SandboxStatus::off()),

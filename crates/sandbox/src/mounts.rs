@@ -232,7 +232,8 @@ pub fn validate_clone_source(
     Ok((canonical, name))
 }
 
-/// Derive a safe guest folder name from a host directory path.
+/// Derive a safe guest folder name from a host directory path that never
+/// begins with `-` (so it is always usable as a positional CLI argument).
 pub(crate) fn derive_safe_name(path: &Path) -> Result<String, SandboxError> {
     let raw = path
         .file_name()
@@ -240,9 +241,12 @@ pub(crate) fn derive_safe_name(path: &Path) -> Result<String, SandboxError> {
         .ok_or_else(|| SandboxError::Config("could not derive project folder name".into()))?;
     let cleaned: String =
         raw.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '-' }).collect();
-    let trimmed = cleaned.trim_matches('.');
-    if trimmed.is_empty() || trimmed.len() > 64 {
+    let trimmed = cleaned.trim_matches('.').trim_start_matches('-').trim_matches('.');
+    if trimmed.len() > 64 {
         return Err(SandboxError::Config(format!("folder name '{raw}' cannot be used in sandbox")));
+    }
+    if trimmed.is_empty() {
+        return Ok("project".into());
     }
     Ok(trimmed.to_string())
 }

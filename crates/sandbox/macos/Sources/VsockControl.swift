@@ -313,6 +313,11 @@ final class VsockControlChannel: @unchecked Sendable {
         return running && conn === managed
     }
 
+    private func setSendTimeout(fd: Int32, seconds: Int) {
+        var tv = timeval(tv_sec: seconds, tv_usec: 0)
+        _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+    }
+
     private func pumpReads(managed: VsockManagedConn) {
         defer { managed.readerExited() }
         let fd = managed.fd

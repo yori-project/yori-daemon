@@ -10,8 +10,6 @@ use std::path::{Path, PathBuf};
 
 /// Read-only inspection of durable instance state (or detected legacy v0.2.x
 /// instance) without writing `active.json` or importing `sandbox.toml`.
-/// Safe for passive snapshots, status queries, and stopping a live legacy VM
-/// even while a malformed legacy `sandbox.toml` blocks config import.
 pub fn inspect_active_state(
     paths: &SandboxPaths,
     is_legacy_live: impl Fn(&Path) -> bool,
@@ -19,13 +17,11 @@ pub fn inspect_active_state(
     crate::reset_fs::ensure_unredirected_native_root(paths)?;
     let active_path = paths.active_state_file();
     if let Some(existing) = ActiveState::load(&active_path)? {
-        validate_persisted_legacy_dir(&existing, paths)?;
+        validate_persisted_instance_dirs(&existing, paths)?;
         return Ok(existing);
     }
     check_no_orphaned_generations(paths, &is_legacy_live)?;
-    // Keep read-only inspection and live legacy VM shutdown independent of
-    // unreadable legacy config directories; `pending_legacy_config_problem`
-    // surfaces the error and `ensure_migrated_state` still fails closed.
+    // Keep read-only inspection independent of unreadable legacy config dirs.
     let pending = has_pending_legacy_config(paths).unwrap_or(true);
     Ok(match detect_legacy_instance(paths, is_legacy_live)? {
         Some(dir) => legacy_active_state(dir, pending),
@@ -66,7 +62,7 @@ pub fn ensure_migrated_state(
     crate::reset_fs::ensure_unredirected_native_root(paths)?;
     let active_path = paths.active_state_file();
     if let Some(mut existing) = ActiveState::load(&active_path)? {
-        validate_persisted_legacy_dir(&existing, paths)?;
+        validate_persisted_instance_dirs(&existing, paths)?;
         if existing.legacy_config_pending {
             let _ = import_legacy_config_if_needed(paths, existing.legacy_dir.is_some())?;
             existing.legacy_config_pending = false;
@@ -154,18 +150,24 @@ fn check_unredirected_dir(path: &Path, label: &str) -> Result<bool, SandboxError
         Err(e) => return Err(SandboxError::Io(format!("inspect {label} {}: {e}", path.display()))),
         Ok(m) => m,
     };
-    if meta.file_type().is_symlink() {
-        return Err(SandboxError::Config(format!("refusing to use symlinked {label} {}", path.display())));
-    }
-    if !meta.file_type().is_dir() {
-        return Err(SandboxError::Config(format!("{label} {} is not a directory", path.display())));
+    if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+        return Err(SandboxError::Config(format!(
+            "refusing to use symlinked or non-directory {label} {}",
+            path.display()
+        )));
     }
     Ok(true)
 }
-
-/// Ensure a persisted `legacy_dir` belongs to this daemon home, is not a
-/// symlinked directory, and (for scratch homes) never points into the real
-/// user's desktop Yori sandbox installation.
+fn validate_persisted_instance_dirs(state: &ActiveState, paths: &SandboxPaths) -> Result<(), SandboxError> {
+    validate_persisted_legacy_dir(state, paths)?;
+    if state.legacy_dir.is_none()
+        && let Some(gen_id) = state.active_generation
+    {
+        let _ = crate::reset_fs::ensure_unredirected_native_gen_dir(&paths.generation_dir(gen_id))?;
+    }
+    Ok(())
+}
+/// Ensure persisted `legacy_dir` belongs to this home and never leaks into real Yori.
 pub fn validate_persisted_legacy_dir(state: &ActiveState, paths: &SandboxPaths) -> Result<(), SandboxError> {
     let Some(legacy) = state.legacy_dir.as_deref() else { return Ok(()) };
     if !paths.legacy_instance_dir().as_deref().is_some_and(|allowed| same_or_canonical(legacy, allowed)) {

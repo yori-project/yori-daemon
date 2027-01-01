@@ -265,6 +265,7 @@ impl SandboxManager {
     /// config exists yet and failing closed to `Offline` if an existing disk
     /// (or unreadable metadata) omits an explicit network policy.
     pub fn load_config_for_mutation(&self) -> Result<SandboxConfig, SandboxError> {
+        crate::reset_fs::ensure_unredirected_native_root(&self.paths)?;
         let state = match self.active_state() {
             Ok(s) => Some(s),
             Err(err) if self.should_block_mutation_on_state_error(&err) => return Err(err),
@@ -291,12 +292,13 @@ impl SandboxManager {
 
     /// Validate scalars and pinned mounts, then persist `config.toml` atomically.
     pub fn save_config(&self, config: &SandboxConfig) -> Result<(), SandboxError> {
+        crate::reset_fs::ensure_unredirected_native_root(&self.paths)?;
         config.validate_pinned_mounts(&self.paths)?;
         config.save(&self.paths.config_file())
     }
-
     /// Persist `config.toml` after validating scalar fields only (for mount cleanup).
     pub fn save_config_scalars_only(&self, config: &SandboxConfig) -> Result<(), SandboxError> {
+        crate::reset_fs::ensure_unredirected_native_root(&self.paths)?;
         config.validate_scalars()?;
         config.save(&self.paths.config_file())
     }
@@ -314,7 +316,6 @@ impl SandboxManager {
         config.validate(&self.paths)?;
         self.provider.preflight_start(config)
     }
-
     /// Ensure the signed base image is present and verified locally.
     pub fn ensure_base_image_with_progress(
         &self,
@@ -322,7 +323,6 @@ impl SandboxManager {
     ) -> Result<Option<BaseImageLayout>, SandboxError> {
         self.provider.ensure_base_image_with_progress(on_progress)
     }
-
     /// Ensure a signed base image compatible with `config` is present and verified locally.
     pub fn ensure_base_image_for_config(
         &self,
@@ -331,7 +331,6 @@ impl SandboxManager {
     ) -> Result<Option<BaseImageLayout>, SandboxError> {
         self.provider.ensure_base_image_for_config(config, on_progress)
     }
-
     /// Start (or reconnect to) the sandbox VM while streaming live progress.
     pub fn start_with_progress(
         &self,
