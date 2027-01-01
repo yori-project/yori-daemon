@@ -317,16 +317,24 @@ fn stop_non_active_legacy_if_needed(
     state: &crate::instance::ActiveState,
     control_timeout: Duration,
 ) -> Result<(), SandboxError> {
-    let allow = match &state.intent {
-        Some(crate::instance::LifecycleIntent::Resetting { sweep_legacy, .. }) => *sweep_legacy,
-        _ => true,
+    if state.legacy_dir.is_some() {
+        return Ok(());
+    }
+    let legacy_dir = match &state.intent {
+        Some(crate::instance::LifecycleIntent::Resetting { sweep_legacy: None, .. }) => return Ok(()),
+        Some(crate::instance::LifecycleIntent::Resetting { sweep_legacy: Some(target), .. }) => {
+            if paths.legacy_instance_dir().as_deref() != Some(target.dir.as_path()) {
+                return Err(SandboxError::RecoveryRequired(
+                    "swept legacy sandbox directory does not match current YORI_APP_HOME; inspect active.json before resetting"
+                        .into(),
+                ));
+            }
+            crate::migration::inspect_non_active_legacy_dir(paths)?
+        }
+        _ => crate::migration::inspect_non_active_legacy_dir(paths)?,
     };
-    if state.legacy_dir.is_none()
-        && allow
-        && let Some(legacy_dir) = crate::migration::inspect_non_active_legacy_dir(paths)?
-    {
-        let target = StopTarget { generation: Some(1), allow_legacy_v1: true };
-        stop_supervisor_in(&legacy_dir, target, control_timeout)?;
+    if let Some(dir) = legacy_dir {
+        stop_supervisor_in(&dir, StopTarget { generation: Some(1), allow_legacy_v1: true }, control_timeout)?;
     }
     Ok(())
 }

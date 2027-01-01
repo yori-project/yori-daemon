@@ -52,7 +52,7 @@ pub enum LifecycleIntent {
         #[serde(default)]
         orphan_only: bool,
         #[serde(default)]
-        sweep_legacy: bool,
+        sweep_legacy: Option<crate::reset::SweptLegacyTarget>,
     },
 }
 

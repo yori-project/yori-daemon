@@ -496,11 +496,36 @@ fn save_bounds_huge_operation_errors_and_refuses_oversized_active_json() {
             sweep_generations: Vec::new(),
             sweep_identities: Vec::new(),
             orphan_only: false,
-            sweep_legacy: false,
+            sweep_legacy: None,
         }),
         ..Default::default()
     };
     assert!(bloated.save(&path).is_err(), "oversized active.json must fail before replacing previous state");
     assert_eq!(ActiveState::load(&path).unwrap().unwrap().last_operation.unwrap().id, 7);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn wipe_rejects_exhausted_generation_floor_before_persisting_or_deleting() {
+    let root = std::env::temp_dir().join(format!("yori-sb-exhausted-floor-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let paths = SandboxPaths::for_daemon(root.join("yori"), None, None, Some(root.clone()), None);
+    let extreme_gen = u64::MAX - 1;
+    let gen1 = paths.generation_dir(1);
+    let extreme = paths.generation_dir(extreme_gen);
+    fs::create_dir_all(&gen1).unwrap();
+    fs::create_dir_all(&extreme).unwrap();
+    fs::write(gen1.join("disk.img"), b"disk-1").unwrap();
+    fs::write(extreme.join("disk.img"), b"disk-extreme").unwrap();
+    let active = ActiveState { active_generation: Some(1), next_generation: 2, ..Default::default() };
+    active.save(&paths.active_state_file()).unwrap();
+    let mgr = crate::SandboxManager::for_host(paths.clone());
+
+    let err = mgr.wipe_stopped_generation(Some(1)).expect_err("u64::MAX floor must fail before wiping");
+    assert!(matches!(err, SandboxError::RecoveryRequired(_)), "unexpected error: {err:?}");
+    let reloaded = ActiveState::load(&paths.active_state_file()).unwrap().unwrap();
+    assert_eq!(reloaded.next_generation, 2, "must not persist unreadable u64::MAX next_generation");
+    assert!(gen1.join("disk.img").exists(), "must not delete gen-1 disk on exhausted floor");
+    assert!(extreme.join("disk.img").exists(), "must not delete extreme generation disk");
     let _ = fs::remove_dir_all(&root);
 }

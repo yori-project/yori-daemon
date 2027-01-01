@@ -239,13 +239,7 @@ pub(super) fn validate_reset_recovery_target(mgr: &SandboxManager, active: &Acti
     }
     let orphan_primary = (*orphan_only && *generation > 0).then_some((*generation, public_key.as_deref()));
     verify_sweep_reset_identities(mgr, orphan_primary, extra_public_keys, sweep_generations, sweep_identities)?;
-    super::reset_legacy::verify_legacy_sweep_identity(
-        mgr,
-        active,
-        public_key.as_deref(),
-        extra_public_keys,
-        *sweep_legacy,
-    )?;
+    super::reset_legacy::verify_legacy_sweep_identity(mgr, active, sweep_legacy.as_ref())?;
     Ok(active_matches)
 }
 
@@ -376,7 +370,7 @@ fn recorded_sweep_key<'a>(
     }
 }
 
-fn generation_has_disk_data(dir: &std::path::Path) -> bool {
+pub(super) fn generation_has_disk_data(dir: &std::path::Path) -> bool {
     ["disk.img", "rootfs.img", "identity.json", "state.json"].iter().any(|name| {
         !matches!(
             std::fs::symlink_metadata(dir.join(name)),

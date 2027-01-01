@@ -52,7 +52,7 @@ async fn startup_recovery_refuses_reset_replay_when_identity_disagrees_with_inte
             sweep_generations: Vec::new(),
             sweep_identities: Default::default(),
             orphan_only: false,
-            sweep_legacy: false,
+            sweep_legacy: None,
         }),
         ..Default::default()
     };
@@ -90,7 +90,7 @@ fn reset_recovery_validator_rejects_enrolled_and_sweep_identity_mismatches() {
             sweep_generations: Vec::new(),
             sweep_identities: Default::default(),
             orphan_only: false,
-            sweep_legacy: false,
+            sweep_legacy: None,
         }),
         ..Default::default()
     };
@@ -109,7 +109,7 @@ fn reset_recovery_validator_rejects_enrolled_and_sweep_identity_mismatches() {
             sweep_generations: vec![2],
             sweep_identities: Default::default(),
             orphan_only: true,
-            sweep_legacy: false,
+            sweep_legacy: None,
         }),
         ..Default::default()
     };
@@ -375,7 +375,7 @@ fn swapped_or_wrong_gen_sweep_identities_fail_reset_planning_and_recovery() {
             sweep_generations: vec![1, 2],
             sweep_identities: vec![(1, key1.to_string()), (2, key2.to_string())],
             orphan_only: true,
-            sweep_legacy: false,
+            sweep_legacy: None,
         }),
         ..Default::default()
     };
@@ -455,7 +455,7 @@ fn reset_recovery_fails_closed_when_recorded_identity_disappears_while_disk_stil
             sweep_generations: vec![2],
             sweep_identities: vec![(2, key2.to_string())],
             orphan_only: false,
-            sweep_legacy: false,
+            sweep_legacy: None,
         }),
         ..Default::default()
     };
@@ -539,7 +539,7 @@ fn conflicting_legacy_identity_files_block_reset_reservation_and_recovery_replay
             sweep_generations: Vec::new(),
             sweep_identities: Vec::new(),
             orphan_only: false,
-            sweep_legacy: false,
+            sweep_legacy: None,
         }),
         ..Default::default()
     };
@@ -669,14 +669,18 @@ async fn all_gen_reset_includes_legacy_scoped_preserves_legacy_and_save_config_g
     assert!(scoped.preserved_keys.contains(&legacy_key));
     assert!(matches!(
         scoped.state_to_commit.as_ref().and_then(|s| s.intent.as_ref()),
-        Some(yori_sandbox::LifecycleIntent::Resetting { sweep_legacy: false, .. })
+        Some(yori_sandbox::LifecycleIntent::Resetting { sweep_legacy: None, .. })
     ));
 
-    // 2. --all-generations reset includes legacy key and sets sweep_legacy=true, wiping legacy disk on wipe.
+    // 2. --all-generations reset pins legacy dir + key, wiping legacy disk on wipe.
     let all = super::super::reset_state::plan_reset_intent(&mgr, super::ActionScope::all_generations()).unwrap();
     assert!(all.keys.contains(&legacy_key) && all.legacy_key == Some(legacy_key));
     let committed = all.state_to_commit.unwrap();
-    assert!(matches!(committed.intent, Some(yori_sandbox::LifecycleIntent::Resetting { sweep_legacy: true, .. })));
+    assert!(matches!(
+        &committed.intent,
+        Some(yori_sandbox::LifecycleIntent::Resetting { sweep_legacy: Some(t), .. })
+            if t.dir == legacy_dir && t.public_key.as_deref() == Some(legacy_key.to_string().as_str())
+    ));
     committed.save(&paths.active_state_file()).unwrap();
     mgr.wipe_stopped_generation(Some(1)).unwrap();
     assert!(!legacy_dir.join("disk.img").exists(), "all-generations wipe must remove legacy disk");
@@ -694,5 +698,103 @@ async fn all_gen_reset_includes_legacy_scoped_preserves_legacy_and_save_config_g
     let incoming = yori_proto::sandbox::Config { enabled: false, ..Default::default() };
     assert!(daemon.handle_save_config(1, incoming).await.is_err());
     assert!(!paths.config_file().exists(), "refused save_config must not create native config.toml");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+fn setup_native_and_legacy_all_gen_reset(
+    root: &std::path::Path,
+) -> (
+    yori_sandbox::SandboxPaths,
+    Arc<yori_sandbox::SandboxManager>,
+    yori_sandbox::ActiveState,
+    yori_net::PublicKey,
+    yori_net::PublicKey,
+) {
+    let paths = yori_sandbox::SandboxPaths::for_daemon(
+        root.join("yori"),
+        Some(root.join("app1")),
+        Some(root.join("cfg")),
+        Some(root.to_path_buf()),
+        None,
+    );
+    let (native_key, legacy_key) = (DeviceKey::generate().unwrap().public(), DeviceKey::generate().unwrap().public());
+    let (gen1, legacy_dir) = (paths.generation_dir(1), paths.legacy_instance_dir().unwrap());
+    std::fs::create_dir_all(&gen1).unwrap();
+    std::fs::create_dir_all(&legacy_dir).unwrap();
+    write_test_identity(&gen1.join("identity.json"), 1, &native_key);
+    write_test_identity(&legacy_dir.join("state.json"), 1, &legacy_key);
+    std::fs::write(gen1.join("disk.img"), b"native-disk").unwrap();
+    std::fs::write(legacy_dir.join("disk.img"), b"legacy-disk").unwrap();
+    let initial = yori_sandbox::ActiveState { active_generation: Some(1), next_generation: 2, ..Default::default() };
+    initial.save(&paths.active_state_file()).unwrap();
+    let mgr = Arc::new(yori_sandbox::SandboxManager::with_provider(
+        paths.clone(),
+        Box::new(super::super::reset_state_tests::StubSupportedProvider),
+    ));
+    let mut committed = super::super::reset_state::plan_reset_intent(&mgr, super::ActionScope::all_generations())
+        .unwrap()
+        .state_to_commit
+        .unwrap();
+    committed.active_operation = Some((1, yori_sandbox::OperationKind::ResetDisk));
+    committed.save(&paths.active_state_file()).unwrap();
+    (paths, mgr, committed, native_key, legacy_key)
+}
+
+#[tokio::test]
+async fn reset_recovery_pins_legacy_identity_and_dir_across_app_home_changes() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-legacy-pin-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (paths, mgr, committed, _, _) = setup_native_and_legacy_all_gen_reset(&root);
+    let legacy_dir = paths.legacy_instance_dir().unwrap();
+
+    let saved_state = std::fs::read(legacy_dir.join("state.json")).unwrap();
+    std::fs::remove_file(legacy_dir.join("state.json")).unwrap();
+    assert!(super::validate_reset_recovery_target(&mgr, &committed).is_err());
+    std::fs::write(legacy_dir.join("state.json"), &saved_state).unwrap();
+
+    let other_paths = yori_sandbox::SandboxPaths::for_daemon(
+        root.join("yori"),
+        Some(root.join("app2")),
+        Some(root.join("cfg")),
+        Some(root.clone()),
+        None,
+    );
+    let other_legacy = other_paths.legacy_instance_dir().unwrap();
+    std::fs::create_dir_all(&other_legacy).unwrap();
+    std::fs::write(other_legacy.join("disk.img"), b"other-unidentified-disk").unwrap();
+    let other_mgr = Arc::new(yori_sandbox::SandboxManager::with_provider(
+        other_paths,
+        Box::new(super::super::reset_state_tests::StubSupportedProvider),
+    ));
+    assert!(super::validate_reset_recovery_target(&other_mgr, &committed).is_err());
+    assert!(other_mgr.wipe_stopped_generation(Some(1)).is_err());
+    assert!(other_legacy.join("disk.img").exists(), "relocated YORI_APP_HOME legacy disk must never be deleted");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn reset_recovery_forgets_unclassified_swept_legacy_machine_alongside_native_gen() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-legacy-forget-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("yori")).unwrap();
+    let mut cfg =
+        Config::new(Some(root.join("yori")), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let (paths, mgr, _, native_key, legacy_key) = setup_native_and_legacy_all_gen_reset(&root);
+    let legacy_dir = paths.legacy_instance_dir().unwrap();
+    daemon
+        .write_trust(move |t| {
+            t.add_machine(legacy_key, "Mac Sandbox", &["127.0.0.1:41234".into()], yori_net::trust::Gives::Owner, 1)?;
+            t.add_machine(native_key, "Mac Sandbox", &["127.0.0.1:41235".into()], yori_net::trust::Gives::Owner, 1)?;
+            t.set_machine_sandbox(&native_key, true)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    daemon.recover_sandbox_intent(&mgr).await;
+    assert!(daemon.store(|t| t.machine(&legacy_key).is_none()).unwrap(), "swept legacy machine must be removed");
+    assert!(daemon.store(|t| t.machine(&native_key).is_none()).unwrap(), "active native machine must be removed");
+    assert!(!legacy_dir.join("disk.img").exists(), "pinned legacy disk must be wiped");
     let _ = std::fs::remove_dir_all(&root);
 }

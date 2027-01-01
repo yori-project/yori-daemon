@@ -319,7 +319,7 @@ pub(crate) fn reset_state_in(
             sweep_generations: Vec::new(),
             sweep_identities: Default::default(),
             orphan_only: false,
-            sweep_legacy: false,
+            sweep_legacy: None,
         });
         state.save(&paths.active_state_file())?;
     }

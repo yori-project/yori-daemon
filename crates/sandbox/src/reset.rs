@@ -6,6 +6,28 @@ use crate::instance::{self, ActiveState, LifecycleIntent, OperationOutcome};
 use crate::provider::{SandboxError, SandboxStatus};
 use crate::{macos_locks, macos_runtime};
 
+/// Confirmed non-active legacy v0.2.x sandbox target pinned during an
+/// `--all-generations` reset so automatic recovery never sweeps an
+/// unconfirmed or relocated `YORI_APP_HOME` legacy disk.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SweptLegacyTarget {
+    pub dir: std::path::PathBuf,
+    #[serde(default)]
+    pub public_key: Option<String>,
+}
+
+/// Compute the next durable generation floor (`max_gen + 1`), rejecting
+/// exhausted `u64::MAX` floors before persisting unreadable metadata.
+pub fn next_generation_floor(max_gen: u64) -> Result<u64, SandboxError> {
+    let floor = max_gen.saturating_add(1).max(1);
+    if floor == u64::MAX {
+        return Err(SandboxError::RecoveryRequired(
+            "sandbox generation counter is exhausted; remove the extreme gen-* directory before resetting".into(),
+        ));
+    }
+    Ok(floor)
+}
+
 impl SandboxManager {
     /// Remove the confirmed stopped generation directory (or recover orphaned
     /// `gen-*` directories when `active.json` was lost) and clear reset state.
@@ -65,7 +87,7 @@ impl SandboxManager {
                 max_gen = max_gen.max(max_sweep);
             }
         }
-        let floor = max_gen.saturating_add(1).max(1);
+        let floor = next_generation_floor(max_gen)?;
         if state.next_generation < floor {
             state.next_generation = floor;
             state.save(&self.paths.active_state_file())?;
@@ -81,17 +103,28 @@ impl SandboxManager {
             for &gen_id in sweep_generations {
                 macos_runtime::remove_generation_files(&self.paths.generation_dir(gen_id), false)?;
             }
-            self.remove_swept_legacy_dir(state, *sweep_legacy)?;
+            self.remove_swept_legacy_dir(state, sweep_legacy.as_ref())?;
         }
         Ok(())
     }
 
-    fn remove_swept_legacy_dir(&self, state: &ActiveState, sweep_legacy: bool) -> Result<(), SandboxError> {
-        if sweep_legacy
-            && state.legacy_dir.is_none()
-            && let Some(dir) = crate::migration::detect_legacy_instance_with_lock(&self.paths)?
-        {
-            macos_runtime::remove_generation_files(&dir, true)?;
+    fn remove_swept_legacy_dir(
+        &self,
+        state: &ActiveState,
+        sweep_legacy: Option<&SweptLegacyTarget>,
+    ) -> Result<(), SandboxError> {
+        let Some(target) = sweep_legacy else { return Ok(()) };
+        if state.legacy_dir.is_some() {
+            return Ok(());
+        }
+        if self.paths.legacy_instance_dir().as_deref() != Some(target.dir.as_path()) {
+            return Err(SandboxError::RecoveryRequired(
+                "swept legacy sandbox directory does not match current YORI_APP_HOME; inspect active.json before resetting"
+                    .into(),
+            ));
+        }
+        if crate::migration::detect_legacy_instance_with_lock(&self.paths)?.is_some() {
+            macos_runtime::remove_generation_files(&target.dir, true)?;
         }
         Ok(())
     }
@@ -180,7 +213,7 @@ impl SandboxManager {
                 .cloned()
                 .collect();
             return Ok(ActiveState {
-                next_generation: max_gen.unwrap_or(0).max(1).saturating_add(1),
+                next_generation: next_generation_floor(max_gen.unwrap_or(0).max(1))?,
                 active_generation: Some(1),
                 legacy_dir: Some(dir),
                 legacy_config_pending,
@@ -191,7 +224,7 @@ impl SandboxManager {
                     sweep_generations: gens.to_vec(),
                     sweep_identities,
                     orphan_only: false,
-                    sweep_legacy: false,
+                    sweep_legacy: None,
                 }),
                 ..ActiveState::default()
             });
@@ -205,7 +238,7 @@ impl SandboxManager {
             .cloned()
             .collect();
         Ok(ActiveState {
-            next_generation: max_gen.unwrap_or(0).saturating_add(1).max(1),
+            next_generation: next_generation_floor(max_gen.unwrap_or(0))?,
             active_generation: None,
             legacy_config_pending,
             intent: max_gen.map(|g| LifecycleIntent::Resetting {
@@ -215,7 +248,7 @@ impl SandboxManager {
                 sweep_generations: gens.to_vec(),
                 sweep_identities,
                 orphan_only: true,
-                sweep_legacy: false,
+                sweep_legacy: None,
             }),
             ..ActiveState::default()
         })

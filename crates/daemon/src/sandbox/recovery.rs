@@ -85,12 +85,20 @@ impl Daemon {
         }
         let Some(intent) = active.intent.clone() else { return };
         match intent {
-            LifecycleIntent::Resetting { generation, public_key, extra_public_keys, .. } => {
+            LifecycleIntent::Resetting { generation, public_key, extra_public_keys, sweep_legacy, .. } => {
                 let Some((op_id, action)) = reset_op else {
                     log!(self.config.log, "yori: leaving incomplete sandbox reset in RecoveryRequired until confirmed");
                     return;
                 };
-                let reset = ResetRecovery { active, generation, public_key, extra_keys: extra_public_keys, reset_op };
+                let sweep_legacy_key = sweep_legacy.and_then(|t| t.public_key);
+                let reset = ResetRecovery {
+                    active,
+                    generation,
+                    public_key,
+                    extra_keys: extra_public_keys,
+                    sweep_legacy_key,
+                    reset_op,
+                };
                 let res = self.finish_reset_intent(mgr, reset).await;
                 self.record_recovered_reset_outcome(mgr, op_id, action, res);
             }
@@ -208,8 +216,7 @@ impl Daemon {
 
     async fn finish_reset_intent(&self, mgr: &Arc<SandboxManager>, reset: ResetRecovery) -> Result<()> {
         let active_matches = self.validate_reset_recovery(mgr, &reset)?;
-        let ResetRecovery { active, generation, public_key: key, extra_keys, reset_op, .. } = reset;
-        let is_legacy = active.legacy_dir.is_some();
+        let ResetRecovery { active, generation, public_key: key, extra_keys, sweep_legacy_key, reset_op } = reset;
         let m = mgr.clone();
         let stopped = tokio::task::spawn_blocking(move || m.stop())
             .await
@@ -223,18 +230,14 @@ impl Daemon {
             );
             return Err(e);
         }
-        let legacy_key = is_legacy
-            .then(|| key.as_deref().or(active.enrolled_public_key.as_deref()))
-            .flatten()
-            .and_then(|k| yori_sandbox::parse_public_key(k).ok());
-        let mut all_keys = std::collections::BTreeSet::new();
-        for k in key.into_iter().chain(extra_keys).chain(active.enrolled_public_key.clone()) {
-            all_keys.insert(k);
-        }
-        for key_str in all_keys {
-            if let Ok(parsed) = yori_sandbox::parse_public_key(&key_str)
-                && let Err(e) = self.forget_sandbox_machine(parsed, legacy_key == Some(parsed)).await
-            {
+        let to_forget = super::reset_legacy::collect_reset_recovery_keys(
+            &active,
+            key.as_deref(),
+            &extra_keys,
+            sweep_legacy_key.as_deref(),
+        );
+        for (parsed, is_legacy_key) in to_forget {
+            if let Err(e) = self.forget_sandbox_machine(parsed, is_legacy_key).await {
                 log!(self.config.log, "yori: sandbox reset trust cleanup failed: {e:#}");
                 return Err(e);
             }
@@ -364,6 +367,7 @@ struct ResetRecovery {
     generation: u64,
     public_key: Option<String>,
     extra_keys: Vec<String>,
+    sweep_legacy_key: Option<String>,
     reset_op: Option<(u64, yori_sandbox::OperationKind)>,
 }
 

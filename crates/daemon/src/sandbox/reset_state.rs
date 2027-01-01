@@ -81,7 +81,7 @@ fn build_planned_reset(
     super::reset_legacy::append_preserved_legacy_scope(
         mgr,
         &active,
-        legacy_sweep.sweep_legacy,
+        legacy_sweep.sweep_legacy.is_some(),
         &mut preserved_keys,
         &mut preserved_has_unidentified,
     );
@@ -116,10 +116,10 @@ fn build_reset_commit_state(
     primary_str: &Option<String>,
     extra_public_keys: &[String],
     sweep: (Vec<u64>, Vec<(u64, String)>),
-    sweep_legacy: bool,
+    sweep_legacy: Option<yori_sandbox::SweptLegacyTarget>,
 ) -> Option<ActiveState> {
     let generation = active.active_generation;
-    let commit_gen = generation.or_else(|| sweep.0.last().copied()).or(sweep_legacy.then_some(0))?;
+    let commit_gen = generation.or_else(|| sweep.0.last().copied()).or(sweep_legacy.is_some().then_some(0))?;
     active.intent = Some(LifecycleIntent::Resetting {
         generation: commit_gen,
         public_key: primary_str.clone(),

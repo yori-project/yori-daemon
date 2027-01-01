@@ -9,13 +9,13 @@ use yori_sandbox::{ActiveState, IdentityLoad, LifecycleIntent, SandboxManager};
 ///
 /// Returns:
 /// - `Ok(None)` when no non-active legacy instance exists (or `active` already owns it),
-/// - `Ok(Some(Some(key)))` when a legacy instance exists with an unambiguous valid key,
-/// - `Ok(Some(None))` when a legacy instance exists without a readable key,
+/// - `Ok(Some((dir, Some(key))))` when a legacy instance exists with an unambiguous valid key,
+/// - `Ok(Some((dir, None)))` when a legacy instance exists without a readable key,
 /// - `Err(_)` when legacy `identity.json` and `state.json` disagree.
 pub(super) fn detect_non_active_legacy_for_reset(
     mgr: &SandboxManager,
     active: &ActiveState,
-) -> Result<Option<Option<String>>> {
+) -> Result<Option<(std::path::PathBuf, Option<String>)>> {
     if active.legacy_dir.is_some() {
         return Ok(None);
     }
@@ -23,11 +23,11 @@ pub(super) fn detect_non_active_legacy_for_reset(
         return Ok(None);
     };
     match yori_sandbox::identity::load_legacy_dir_identity_for_reset(&legacy_dir) {
-        IdentityLoad::Valid(id) => Ok(Some(Some(id.public_key))),
+        IdentityLoad::Valid(id) => Ok(Some((legacy_dir, Some(id.public_key)))),
         IdentityLoad::Corrupt(why) if why.contains("disagrees") => {
             bail!("{why}; inspect legacy identity files before resetting")
         }
-        IdentityLoad::Missing | IdentityLoad::Corrupt(_) => Ok(Some(None)),
+        IdentityLoad::Missing | IdentityLoad::Corrupt(_) => Ok(Some((legacy_dir, None))),
     }
 }
 
@@ -45,44 +45,71 @@ pub(super) fn append_preserved_legacy_scope(
     }
     match detect_non_active_legacy_for_reset(mgr, active) {
         Ok(None) => {}
-        Ok(Some(Some(k))) => {
+        Ok(Some((_, Some(k)))) => {
             if let Ok(pk) = yori_sandbox::parse_public_key(&k)
                 && !preserved_keys.contains(&pk)
             {
                 preserved_keys.push(pk);
             }
         }
-        Ok(Some(None)) | Err(_) => *preserved_has_unidentified = true,
+        Ok(Some((_, None))) | Err(_) => *preserved_has_unidentified = true,
     }
 }
 
-/// Verify an interrupted `Resetting { sweep_legacy: true, .. }` intent against
-/// any remaining non-active legacy instance directory on disk.
+/// Verify an interrupted `Resetting { sweep_legacy: Some(target), .. }` intent
+/// against its pinned legacy directory and identity on disk.
 pub(super) fn verify_legacy_sweep_identity(
     mgr: &SandboxManager,
     active: &ActiveState,
-    public_key: Option<&str>,
-    extra_public_keys: &[String],
-    sweep_legacy: bool,
+    sweep_legacy: Option<&yori_sandbox::SweptLegacyTarget>,
 ) -> Result<()> {
-    if !sweep_legacy || active.legacy_dir.is_some() {
+    if active.legacy_dir.is_some() {
         return Ok(());
     }
-    let Some(disk_key) = detect_non_active_legacy_for_reset(mgr, active)? else {
+    let Some(target) = sweep_legacy else { return Ok(()) };
+    if mgr.paths().legacy_instance_dir().as_deref() != Some(target.dir.as_path()) {
+        bail!(
+            "swept legacy sandbox directory does not match current YORI_APP_HOME; inspect active.json and run Reset disk again"
+        );
+    }
+    let Some((disk_dir, disk_key)) = detect_non_active_legacy_for_reset(mgr, active)? else {
         return Ok(());
     };
-    if let Some(key) = disk_key
-        && public_key != Some(key.as_str())
-        && !extra_public_keys.iter().any(|k| k == &key)
-    {
-        bail!("legacy sandbox identity changed since reset started; inspect active.json before resetting");
+    if disk_dir != target.dir {
+        bail!(
+            "swept legacy sandbox directory changed since reset started; inspect active.json and run Reset disk again"
+        );
     }
-    Ok(())
+    verify_swept_legacy_disk_key(&disk_dir, target.public_key.as_deref(), disk_key.as_deref())
+}
+
+fn verify_swept_legacy_disk_key(
+    disk_dir: &std::path::Path,
+    expected_key: Option<&str>,
+    disk_key: Option<&str>,
+) -> Result<()> {
+    match (expected_key, disk_key) {
+        (Some(want), Some(actual)) if want == actual => Ok(()),
+        (Some(_), Some(_)) => {
+            bail!("legacy sandbox identity changed since reset started; inspect active.json before resetting")
+        }
+        (None, Some(_)) => {
+            bail!(
+                "unexpected identified legacy sandbox disk found during reset recovery; inspect active.json before resetting"
+            )
+        }
+        (Some(_), None) if super::op_state::generation_has_disk_data(disk_dir) => {
+            bail!(
+                "legacy sandbox disk identity is missing or unreadable while disk data still exists; inspect active.json and run Reset disk again"
+            )
+        }
+        (Some(_), None) | (None, None) => Ok(()),
+    }
 }
 
 /// Planned non-active legacy sweep outcome for `--all-generations` resets.
 pub(super) struct LegacySweepPlan {
-    pub sweep_legacy: bool,
+    pub sweep_legacy: Option<yori_sandbox::SweptLegacyTarget>,
     pub legacy_key: Option<String>,
     pub unidentified: bool,
 }
@@ -92,15 +119,57 @@ pub(super) fn plan_non_active_legacy_sweep(
     active: &ActiveState,
     all_generations: bool,
 ) -> Result<LegacySweepPlan> {
-    let prior_sweep = matches!(&active.intent, Some(LifecycleIntent::Resetting { sweep_legacy: true, .. }));
     if !all_generations {
-        return Ok(LegacySweepPlan { sweep_legacy: false, legacy_key: None, unidentified: false });
+        return Ok(LegacySweepPlan { sweep_legacy: None, legacy_key: None, unidentified: false });
     }
-    match detect_non_active_legacy_for_reset(mgr, active)? {
-        Some(Some(k)) => Ok(LegacySweepPlan { sweep_legacy: true, legacy_key: Some(k), unidentified: false }),
-        Some(None) => Ok(LegacySweepPlan { sweep_legacy: true, legacy_key: None, unidentified: true }),
-        None => Ok(LegacySweepPlan { sweep_legacy: prior_sweep, legacy_key: None, unidentified: false }),
+    if let Some((dir, key)) = detect_non_active_legacy_for_reset(mgr, active)? {
+        let unidentified = key.is_none();
+        return Ok(LegacySweepPlan {
+            sweep_legacy: Some(yori_sandbox::SweptLegacyTarget { dir, public_key: key.clone() }),
+            legacy_key: key,
+            unidentified,
+        });
     }
+    let prior = match &active.intent {
+        Some(LifecycleIntent::Resetting { sweep_legacy: Some(t), .. })
+            if mgr.paths().legacy_instance_dir().as_deref() == Some(t.dir.as_path()) =>
+        {
+            Some(t.clone())
+        }
+        _ => None,
+    };
+    let legacy_key = prior.as_ref().and_then(|t| t.public_key.clone());
+    Ok(LegacySweepPlan { sweep_legacy: prior, legacy_key, unidentified: false })
+}
+
+/// Deduplicate all sandbox keys to forget during reset recovery, pairing each
+/// with whether it is eligible for legacy unclassified-loopback cleanup.
+pub(super) fn collect_reset_recovery_keys(
+    active: &ActiveState,
+    public_key: Option<&str>,
+    extra_keys: &[String],
+    sweep_legacy_key: Option<&str>,
+) -> Vec<(yori_net::PublicKey, bool)> {
+    let active_legacy = active
+        .legacy_dir
+        .is_some()
+        .then(|| public_key.or(active.enrolled_public_key.as_deref()))
+        .flatten()
+        .and_then(|k| yori_sandbox::parse_public_key(k).ok());
+    let swept_legacy = sweep_legacy_key.and_then(|k| yori_sandbox::parse_public_key(k).ok());
+    let mut keys = std::collections::BTreeSet::new();
+    for k in public_key
+        .into_iter()
+        .chain(extra_keys.iter().map(String::as_str))
+        .chain(sweep_legacy_key)
+        .chain(active.enrolled_public_key.as_deref())
+    {
+        keys.insert(k);
+    }
+    keys.into_iter()
+        .filter_map(|k| yori_sandbox::parse_public_key(k).ok())
+        .map(|pk| (pk, active_legacy == Some(pk) || swept_legacy == Some(pk)))
+        .collect()
 }
 
 pub(super) fn check_reset_recovery_scope(active: &ActiveState, orphan_only: bool, generation: u64) -> Result<bool> {
@@ -150,7 +219,7 @@ pub(super) fn synthetic_recovery_reset_state(mgr: &SandboxManager) -> Result<Act
         gens.last().copied().and_then(|g| sweep_identities.iter().find(|(id, _)| *id == g).map(|(_, k)| k.clone()));
     let extra_public_keys = extra_sweep_keys(&sweep_identities, primary_key.as_deref());
     Ok(ActiveState {
-        next_generation: max_gen.saturating_add(1).max(1),
+        next_generation: yori_sandbox::next_generation_floor(max_gen)?,
         active_generation: None,
         legacy_config_pending,
         intent: gens.last().copied().map(|g| LifecycleIntent::Resetting {
@@ -160,7 +229,7 @@ pub(super) fn synthetic_recovery_reset_state(mgr: &SandboxManager) -> Result<Act
             sweep_generations: gens,
             sweep_identities,
             orphan_only: true,
-            sweep_legacy: false,
+            sweep_legacy: None,
         }),
         enrolled_public_key: None,
         ..ActiveState::default()
@@ -183,7 +252,7 @@ fn synthetic_legacy_recovery_state(
     };
     let extra_public_keys = extra_sweep_keys(&sweep_identities, legacy_key.as_deref());
     Ok(ActiveState {
-        next_generation: max_gen.max(1).saturating_add(1),
+        next_generation: yori_sandbox::next_generation_floor(max_gen.max(1))?,
         active_generation: Some(1),
         legacy_dir: Some(legacy_dir),
         legacy_config_pending,
@@ -194,7 +263,7 @@ fn synthetic_legacy_recovery_state(
             sweep_generations: gens,
             sweep_identities,
             orphan_only: false,
-            sweep_legacy: false,
+            sweep_legacy: None,
         }),
         enrolled_public_key: None,
         ..ActiveState::default()

@@ -294,7 +294,7 @@ pub(crate) fn package_host_project(
         // `.git/config` cannot execute filters/commands on the host, and export
         // only HEAD, local branches, and tags so `refs/stash` is never leaked.
         configure_isolated_git_cmd(&mut cmd, isolated.path());
-        cmd.args(["bundle", "create", "-", "HEAD", "--branches", "--tags"]);
+        cmd.args(["bundle", "create", "-", "HEAD", "--glob=refs/heads/*", "--glob=refs/tags/*"]);
         stream_command_bounded(&mut cmd, Some(source_dir), &bundle, opts).map_err(|e| match e {
             SandboxError::Config(_) | SandboxError::HelperFailed(_) => e,
             other => SandboxError::Io(format!(

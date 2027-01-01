@@ -332,3 +332,50 @@ fn spawn_detached_helper_hands_off_vm_lock_without_unlocked_gap() {
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn package_host_project_exports_colliding_branch_and_tag_names_without_stash() {
+    let root = std::env::temp_dir().join(format!("yori-sb-git-ambiguous-ref-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let (repo, staging) = (root.join("repo"), root.join("staging"));
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&staging).unwrap();
+    for args in [&["init", "-q", "-b", "feature"][..], &["config", "user.email", "t@e"], &["config", "user.name", "T"]]
+    {
+        assert!(Command::new("git").args(args).current_dir(&repo).status().unwrap().success());
+    }
+    fs::write(repo.join("a.txt"), "orig-a\n").unwrap();
+    assert!(Command::new("git").args(["add", "."]).current_dir(&repo).status().unwrap().success());
+    assert!(Command::new("git").args(["commit", "-q", "-m", "init"]).current_dir(&repo).status().unwrap().success());
+    assert!(
+        Command::new("git")
+            .args(["tag", "-a", "feature", "-m", "colliding tag", "HEAD"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::write(repo.join("a.txt"), "stashed\n").unwrap();
+    assert!(
+        Command::new("git")
+            .args(["stash", "push", "-q", "-m", "secret"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    let canonical = fs::canonicalize(&repo).unwrap();
+    let dir_fd = open_verified_source_dir(&canonical).unwrap();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let packaged = package_host_project(&dir_fd, &canonical, &staging, "repo", Duration::from_secs(30), &cancel)
+        .expect("repo with colliding branch/tag names must bundle cleanly");
+    let out = Command::new("git").args(["bundle", "list-heads"]).arg(&packaged.path).output().unwrap();
+    assert!(out.status.success());
+    let heads = String::from_utf8_lossy(&out.stdout);
+    assert!(heads.contains(" HEAD\n") || heads.ends_with(" HEAD"), "missing HEAD in:\n{heads}");
+    assert!(heads.contains(" refs/heads/feature"), "missing colliding branch in:\n{heads}");
+    assert!(heads.contains(" refs/tags/feature"), "missing colliding tag in:\n{heads}");
+    assert!(!heads.contains("refs/stash"), "stash must never be exported:\n{heads}");
+    let _ = fs::remove_dir_all(&root);
+}
