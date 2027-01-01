@@ -65,6 +65,8 @@ pub struct ControlResponse {
     pub effective_memory_mib: Option<u64>,
     #[serde(default)]
     pub target_memory_mib: Option<u64>,
+    #[serde(default)]
+    pub effective_mounts: Option<Vec<crate::config::MountSpec>>,
 }
 
 impl ControlResponse {
@@ -82,6 +84,7 @@ impl ControlResponse {
             effective_cpus: self.effective_cpus,
             effective_memory_mib: self.effective_memory_mib,
             target_memory_mib: self.target_memory_mib,
+            effective_mounts: self.effective_mounts.clone(),
         })
     }
 

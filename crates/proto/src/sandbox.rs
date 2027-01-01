@@ -67,6 +67,9 @@ pub struct State {
     pub target_memory_mib: Option<u64>,
     pub state_rev: u64,
     pub active_operation: Option<ActiveOperation>,
+    /// Live host folder mounts currently active inside a running VM, or `None`
+    /// when stopped or when an adopted legacy supervisor cannot report them.
+    pub effective_mounts: Option<Vec<Mount>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

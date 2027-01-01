@@ -130,6 +130,15 @@ fn plan_missing_metadata_reset(mgr: &SandboxManager, expected_generation: Option
         bail!("sandbox generation changed; refresh and retry Reset disk");
     }
     let synthetic = synthetic_recovery_reset_state(mgr)?;
+    if expected_generation.is_some()
+        && let Some(LifecycleIntent::Resetting { sweep_generations, .. }) = &synthetic.intent
+        && !sweep_generations.is_empty()
+    {
+        bail!(
+            "sandbox metadata (active.json) is missing while orphaned generation(s) {:?} exist on disk; pass --all-generations to wipe every generation",
+            sweep_generations
+        );
+    }
     let unidentified = match &synthetic.intent {
         Some(LifecycleIntent::Resetting { sweep_generations, .. }) => {
             sweep_generations.iter().any(|&g| mgr.generation_public_key(g).is_none())

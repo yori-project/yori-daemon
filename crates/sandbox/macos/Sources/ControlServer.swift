@@ -112,7 +112,7 @@ final class ControlServer: @unchecked Sendable {
                 ok: false, protocol_version: 2, guest_protocol: nil, generation: nil, phase: "error", error: "invalid control request",
                 pubkey: nil, fingerprint: nil, udp_port: nil, network: nil,
                 pid: UInt32(getpid()), config_hash: nil, guest_path: nil, method: nil,
-                effective_cpus: nil, effective_memory_mib: nil, target_memory_mib: nil
+                effective_cpus: nil, effective_memory_mib: nil, target_memory_mib: nil, effective_mounts: nil
             )
         }
         switch req.cmd {
@@ -128,7 +128,7 @@ final class ControlServer: @unchecked Sendable {
                     ok: false, protocol_version: 2, guest_protocol: nil, generation: nil, phase: "running", error: "missing clone parameters",
                     pubkey: nil, fingerprint: nil, udp_port: nil, network: nil,
                     pid: UInt32(getpid()), config_hash: nil, guest_path: nil, method: nil,
-                    effective_cpus: nil, effective_memory_mib: nil, target_memory_mib: nil
+                    effective_cpus: nil, effective_memory_mib: nil, target_memory_mib: nil, effective_mounts: nil
                 )
             }
             let current = state.statusResponse()
@@ -140,7 +140,7 @@ final class ControlServer: @unchecked Sendable {
                     network: current.network, pid: current.pid, config_hash: current.config_hash,
                     guest_path: nil, method: nil,
                     effective_cpus: current.effective_cpus, effective_memory_mib: current.effective_memory_mib,
-                    target_memory_mib: current.target_memory_mib
+                    target_memory_mib: current.target_memory_mib, effective_mounts: current.effective_mounts
                 )
             }
             if let wantKey = req.expected_pubkey, current.pubkey != wantKey {
@@ -151,7 +151,7 @@ final class ControlServer: @unchecked Sendable {
                     network: current.network, pid: current.pid, config_hash: current.config_hash,
                     guest_path: nil, method: nil,
                     effective_cpus: current.effective_cpus, effective_memory_mib: current.effective_memory_mib,
-                    target_memory_mib: current.target_memory_mib
+                    target_memory_mib: current.target_memory_mib, effective_mounts: current.effective_mounts
                 )
             }
             let reply = onClone(CloneSpec(
@@ -168,14 +168,14 @@ final class ControlServer: @unchecked Sendable {
                 network: base.network, pid: base.pid, config_hash: base.config_hash,
                 guest_path: reply.guest_path, method: reply.method,
                 effective_cpus: base.effective_cpus, effective_memory_mib: base.effective_memory_mib,
-                target_memory_mib: base.target_memory_mib
+                target_memory_mib: base.target_memory_mib, effective_mounts: base.effective_mounts
             )
         default:
             return ControlResponse(
                 ok: false, protocol_version: 2, guest_protocol: nil, generation: nil, phase: "error", error: "unknown command \(req.cmd)",
                 pubkey: nil, fingerprint: nil, udp_port: nil, network: nil,
                 pid: UInt32(getpid()), config_hash: nil, guest_path: nil, method: nil,
-                effective_cpus: nil, effective_memory_mib: nil, target_memory_mib: nil
+                effective_cpus: nil, effective_memory_mib: nil, target_memory_mib: nil, effective_mounts: nil
             )
         }
     }

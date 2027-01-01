@@ -6962,6 +6962,8 @@ pub struct SandboxState {
     pub state_rev: u64,
     #[prost(message, optional, tag = "22")]
     pub active_operation: ::core::option::Option<SandboxActiveOperation>,
+    #[prost(message, optional, tag = "23")]
+    pub effective_mounts: ::core::option::Option<SandboxEffectiveMounts>,
 }
 impl ::prost::Name for SandboxState {
     const NAME: &'static str = "SandboxState";
@@ -6971,6 +6973,21 @@ impl ::prost::Name for SandboxState {
     }
     fn type_url() -> ::prost::alloc::string::String {
         "/yori.client.m1.SandboxState".into()
+    }
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct SandboxEffectiveMounts {
+    #[prost(message, repeated, tag = "1")]
+    pub mounts: ::prost::alloc::vec::Vec<SandboxMount>,
+}
+impl ::prost::Name for SandboxEffectiveMounts {
+    const NAME: &'static str = "SandboxEffectiveMounts";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SandboxEffectiveMounts".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SandboxEffectiveMounts".into()
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]

@@ -99,8 +99,19 @@ fn tell(msg: &ServerMsg) -> Option<FromDaemon> {
     })
 }
 
+fn mounts_of(mounts: Vec<wire::SandboxMount>) -> Result<Vec<Mount>> {
+    ensure!(mounts.len() <= MAX_MOUNTS, "more than {MAX_MOUNTS} sandbox mounts");
+    Ok(mounts.into_iter().map(|m| Mount { host_path: m.host_path, guest_name: m.guest_name }).collect())
+}
+
+fn wire_mounts(mounts: &[Mount]) -> Vec<wire::SandboxMount> {
+    mounts
+        .iter()
+        .map(|m| wire::SandboxMount { host_path: m.host_path.clone(), guest_name: m.guest_name.clone() })
+        .collect()
+}
+
 fn config_of(c: wire::SandboxConfig) -> Result<Config> {
-    ensure!(c.mounts.len() <= MAX_MOUNTS, "more than {MAX_MOUNTS} sandbox mounts");
     Ok(Config {
         enabled: c.enabled,
         name: c.name,
@@ -110,7 +121,7 @@ fn config_of(c: wire::SandboxConfig) -> Result<Config> {
         memory_mib: c.memory_mib,
         disk_gib: c.disk_gib,
         rosetta: c.rosetta,
-        mounts: c.mounts.into_iter().map(|m| Mount { host_path: m.host_path, guest_name: m.guest_name }).collect(),
+        mounts: mounts_of(c.mounts)?,
     })
 }
 
@@ -124,11 +135,7 @@ fn wire_config(c: &Config) -> wire::SandboxConfig {
         memory_mib: c.memory_mib,
         disk_gib: c.disk_gib,
         rosetta: c.rosetta,
-        mounts: c
-            .mounts
-            .iter()
-            .map(|m| wire::SandboxMount { host_path: m.host_path.clone(), guest_name: m.guest_name.clone() })
-            .collect(),
+        mounts: wire_mounts(&c.mounts),
     }
 }
 
@@ -183,6 +190,7 @@ fn state_of(s: wire::SandboxState) -> Result<State> {
         target_memory_mib: s.target_memory_mib,
         state_rev: s.state_rev,
         active_operation: s.active_operation.map(active_op_of),
+        effective_mounts: s.effective_mounts.map(|e| mounts_of(e.mounts)).transpose()?,
     })
 }
 
@@ -210,6 +218,7 @@ fn wire_state(s: &State) -> wire::SandboxState {
         target_memory_mib: s.target_memory_mib,
         state_rev: s.state_rev,
         active_operation: s.active_operation.map(wire_active_op),
+        effective_mounts: s.effective_mounts.as_ref().map(|m| wire::SandboxEffectiveMounts { mounts: wire_mounts(m) }),
     }
 }
 
@@ -254,96 +263,72 @@ fn req_op_kind(raw: i32) -> Result<OperationKind> {
     }
 }
 
+const OP_KINDS: &[(wire::SandboxOperationKind, OperationKind)] = &[
+    (wire::SandboxOperationKind::Start, OperationKind::Start),
+    (wire::SandboxOperationKind::Stop, OperationKind::Stop),
+    (wire::SandboxOperationKind::Restart, OperationKind::Restart),
+    (wire::SandboxOperationKind::ResetDisk, OperationKind::ResetDisk),
+    (wire::SandboxOperationKind::RepairImage, OperationKind::RepairImage),
+];
+
+const RECIPES: &[(wire::SandboxRecipe, Recipe)] = &[
+    (wire::SandboxRecipe::MacosVirtualization, Recipe::MacOsVirtualization),
+    (wire::SandboxRecipe::LinuxKvm, Recipe::LinuxKvm),
+    (wire::SandboxRecipe::WindowsWsl, Recipe::WindowsWsl),
+    (wire::SandboxRecipe::Unsupported, Recipe::Unsupported),
+];
+
+const FORMATS: &[(wire::SandboxFormat, Format)] = &[
+    (wire::SandboxFormat::LegacyDirectBoot, Format::LegacyDirectBoot),
+    (wire::SandboxFormat::UefiCloud, Format::UefiCloud),
+];
+
+const NET_MODES: &[(wire::SandboxNetworkMode, NetworkMode)] = &[
+    (wire::SandboxNetworkMode::Internet, NetworkMode::Internet),
+    (wire::SandboxNetworkMode::Offline, NetworkMode::Offline),
+    (wire::SandboxNetworkMode::Full, NetworkMode::Full),
+];
+
+const RESOURCE_MODES: &[(wire::SandboxResourceMode, ResourceMode)] =
+    &[(wire::SandboxResourceMode::Auto, ResourceMode::Auto), (wire::SandboxResourceMode::Manual, ResourceMode::Manual)];
+
+fn from_wire<W: TryFrom<i32> + Eq, D: Copy>(raw: i32, table: &[(W, D)], unknown: D) -> D {
+    W::try_from(raw).ok().and_then(|w| table.iter().find(|(k, _)| *k == w).map(|(_, v)| *v)).unwrap_or(unknown)
+}
+
+fn to_wire<W: Copy, D: Eq>(val: D, table: &[(W, D)], unspecified: W) -> W {
+    table.iter().find(|(_, v)| *v == val).map_or(unspecified, |(k, _)| *k)
+}
+
 fn op_kind_of(raw: i32) -> OperationKind {
-    match wire::SandboxOperationKind::try_from(raw) {
-        Ok(wire::SandboxOperationKind::Start) => OperationKind::Start,
-        Ok(wire::SandboxOperationKind::Stop) => OperationKind::Stop,
-        Ok(wire::SandboxOperationKind::Restart) => OperationKind::Restart,
-        Ok(wire::SandboxOperationKind::ResetDisk) => OperationKind::ResetDisk,
-        Ok(wire::SandboxOperationKind::RepairImage) => OperationKind::RepairImage,
-        Ok(wire::SandboxOperationKind::Unspecified) | Err(_) => OperationKind::Unknown,
-    }
+    from_wire(raw, OP_KINDS, OperationKind::Unknown)
 }
-
 fn wire_op_kind(k: OperationKind) -> wire::SandboxOperationKind {
-    match k {
-        OperationKind::Start => wire::SandboxOperationKind::Start,
-        OperationKind::Stop => wire::SandboxOperationKind::Stop,
-        OperationKind::Restart => wire::SandboxOperationKind::Restart,
-        OperationKind::ResetDisk => wire::SandboxOperationKind::ResetDisk,
-        OperationKind::RepairImage => wire::SandboxOperationKind::RepairImage,
-        OperationKind::Unknown => wire::SandboxOperationKind::Unspecified,
-    }
+    to_wire(k, OP_KINDS, wire::SandboxOperationKind::Unspecified)
 }
-
 fn recipe_of(raw: i32) -> Recipe {
-    match wire::SandboxRecipe::try_from(raw) {
-        Ok(wire::SandboxRecipe::MacosVirtualization) => Recipe::MacOsVirtualization,
-        Ok(wire::SandboxRecipe::LinuxKvm) => Recipe::LinuxKvm,
-        Ok(wire::SandboxRecipe::WindowsWsl) => Recipe::WindowsWsl,
-        Ok(wire::SandboxRecipe::Unsupported) => Recipe::Unsupported,
-        Ok(wire::SandboxRecipe::Unspecified) | Err(_) => Recipe::Unknown,
-    }
+    from_wire(raw, RECIPES, Recipe::Unknown)
 }
-
 fn wire_recipe(r: Recipe) -> wire::SandboxRecipe {
-    match r {
-        Recipe::MacOsVirtualization => wire::SandboxRecipe::MacosVirtualization,
-        Recipe::LinuxKvm => wire::SandboxRecipe::LinuxKvm,
-        Recipe::WindowsWsl => wire::SandboxRecipe::WindowsWsl,
-        Recipe::Unsupported => wire::SandboxRecipe::Unsupported,
-        Recipe::Unknown => wire::SandboxRecipe::Unspecified,
-    }
+    to_wire(r, RECIPES, wire::SandboxRecipe::Unspecified)
 }
-
 fn format_of(raw: i32) -> Format {
-    match wire::SandboxFormat::try_from(raw) {
-        Ok(wire::SandboxFormat::LegacyDirectBoot) => Format::LegacyDirectBoot,
-        Ok(wire::SandboxFormat::UefiCloud) => Format::UefiCloud,
-        Ok(wire::SandboxFormat::Unspecified) | Err(_) => Format::Unknown,
-    }
+    from_wire(raw, FORMATS, Format::Unknown)
 }
-
 fn wire_format(f: Format) -> wire::SandboxFormat {
-    match f {
-        Format::LegacyDirectBoot => wire::SandboxFormat::LegacyDirectBoot,
-        Format::UefiCloud => wire::SandboxFormat::UefiCloud,
-        Format::Unknown => wire::SandboxFormat::Unspecified,
-    }
+    to_wire(f, FORMATS, wire::SandboxFormat::Unspecified)
 }
-
 fn net_mode_of(raw: i32) -> NetworkMode {
-    match wire::SandboxNetworkMode::try_from(raw) {
-        Ok(wire::SandboxNetworkMode::Internet) => NetworkMode::Internet,
-        Ok(wire::SandboxNetworkMode::Offline) => NetworkMode::Offline,
-        Ok(wire::SandboxNetworkMode::Full) => NetworkMode::Full,
-        Ok(wire::SandboxNetworkMode::Unspecified) | Err(_) => NetworkMode::Unknown,
-    }
+    from_wire(raw, NET_MODES, NetworkMode::Unknown)
 }
-
 fn wire_net_mode(n: NetworkMode) -> wire::SandboxNetworkMode {
-    match n {
-        NetworkMode::Internet => wire::SandboxNetworkMode::Internet,
-        NetworkMode::Offline => wire::SandboxNetworkMode::Offline,
-        NetworkMode::Full => wire::SandboxNetworkMode::Full,
-        NetworkMode::Unknown => wire::SandboxNetworkMode::Unspecified,
-    }
+    to_wire(n, NET_MODES, wire::SandboxNetworkMode::Unspecified)
 }
-
 fn resource_mode_of(raw: i32) -> ResourceMode {
-    match wire::SandboxResourceMode::try_from(raw) {
-        Ok(wire::SandboxResourceMode::Auto) => ResourceMode::Auto,
-        Ok(wire::SandboxResourceMode::Manual) => ResourceMode::Manual,
-        Ok(wire::SandboxResourceMode::Unspecified) | Err(_) => ResourceMode::Unknown,
-    }
+    from_wire(raw, RESOURCE_MODES, ResourceMode::Unknown)
 }
-
 fn wire_resource_mode(m: ResourceMode) -> wire::SandboxResourceMode {
-    match m {
-        ResourceMode::Auto => wire::SandboxResourceMode::Auto,
-        ResourceMode::Manual => wire::SandboxResourceMode::Manual,
-        ResourceMode::Unknown => wire::SandboxResourceMode::Unspecified,
-    }
+    to_wire(m, RESOURCE_MODES, wire::SandboxResourceMode::Unspecified)
 }
 
 const PHASES: &[(wire::SandboxPhase, Phase)] = &[

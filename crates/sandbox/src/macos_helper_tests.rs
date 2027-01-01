@@ -242,6 +242,7 @@ fn fresh_launch_rejects_outdated_generationless_helper_while_legacy_adoption_all
         effective_cpus: Some(4),
         effective_memory_mib: Some(4096),
         target_memory_mib: Some(4096),
+        effective_mounts: Some(Vec::new()),
     };
     let fresh = crate::ActiveState { active_generation: Some(2), ..crate::ActiveState::default() };
     assert!(!crate::macos_runtime::supervisor_matches_state(&v1_reply, &fresh));
@@ -289,6 +290,7 @@ fn clone_requires_guest_protocol_v2_even_on_v2_supervisor() {
         effective_cpus: Some(4),
         effective_memory_mib: Some(4096),
         target_memory_mib: Some(4096),
+        effective_mounts: Some(Vec::new()),
     };
     let err = crate::macos_runtime::verify_live_clone_reply(&reply, &state, &target, &persisted)
         .expect_err("old guest image without guest_protocol >= 2 must be rejected");

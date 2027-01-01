@@ -10,6 +10,16 @@ use yori_sandbox::{
     resolve_resources,
 };
 
+fn proto_mounts(mounts: &[MountSpec]) -> Vec<proto::Mount> {
+    mounts
+        .iter()
+        .map(|m| proto::Mount {
+            host_path: m.host_path.to_string_lossy().into_owned(),
+            guest_name: m.guest_name.clone(),
+        })
+        .collect()
+}
+
 pub(super) fn proto_config(cfg: &SandboxConfig) -> proto::Config {
     proto::Config {
         enabled: cfg.enabled,
@@ -20,14 +30,7 @@ pub(super) fn proto_config(cfg: &SandboxConfig) -> proto::Config {
         memory_mib: cfg.memory_mib,
         disk_gib: cfg.disk_gib,
         rosetta: cfg.rosetta,
-        mounts: cfg
-            .mounts
-            .iter()
-            .map(|m| proto::Mount {
-                host_path: m.host_path.to_string_lossy().into_owned(),
-                guest_name: m.guest_name.clone(),
-            })
-            .collect(),
+        mounts: proto_mounts(&cfg.mounts),
     }
 }
 
@@ -250,5 +253,6 @@ pub(super) fn proto_state(input: SnapshotInput<'_>) -> proto::State {
             .active
             .active_operation
             .map(|(id, kind)| proto::ActiveOperation { id, kind: proto_operation(kind) }),
+        effective_mounts: input.live.endpoint.as_ref().and_then(|ep| ep.effective_mounts.as_deref()).map(proto_mounts),
     }
 }

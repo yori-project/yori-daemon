@@ -92,6 +92,11 @@ message SandboxState {
   optional uint64 target_memory_mib = 20;
   uint64 state_rev = 21;
   optional SandboxActiveOperation active_operation = 22;
+  optional SandboxEffectiveMounts effective_mounts = 23;
+}
+
+message SandboxEffectiveMounts {
+  repeated SandboxMount mounts = 1;
 }
 
 message SandboxActiveOperation {

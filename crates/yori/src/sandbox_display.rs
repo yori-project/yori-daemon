@@ -34,14 +34,19 @@ fn print_json(state: &State) -> Result<()> {
         "udp_addr": state.udp_addr,
         "busy": state.busy,
         "detail": state.detail,
-        "mounts": state.config.mounts.iter().map(|m| serde_json::json!({
-            "host_path": m.host_path,
-            "guest_name": m.guest_name,
-        })).collect::<Vec<_>>(),
+        "mounts": state.config.mounts.iter().map(mount_json).collect::<Vec<_>>(),
+        "effective_mounts": state
+            .effective_mounts
+            .as_ref()
+            .map(|ms| ms.iter().map(mount_json).collect::<Vec<_>>()),
         "problems": state.problems,
     });
     println!("{}", serde_json::to_string_pretty(&value)?);
     Ok(())
+}
+
+fn mount_json(m: &yori_client::sandbox::Mount) -> serde_json::Value {
+    serde_json::json!({ "host_path": m.host_path, "guest_name": m.guest_name })
 }
 
 fn print_human(state: &State) {
@@ -59,12 +64,48 @@ fn print_human(state: &State) {
         net_summary, res_summary, state.config.disk_gib, state.config.rosetta,
     );
     print_optional_fields(state);
-    for m in &state.config.mounts {
-        println!("mount:   {} -> /workspace/{}", sanitize_terminal(&m.host_path), sanitize_terminal(&m.guest_name));
+    for line in format_mount_lines(state) {
+        println!("{line}");
     }
     for p in &state.problems {
         println!("problem: {}", sanitize_terminal(p));
     }
+}
+
+fn format_mount_lines(state: &State) -> Vec<String> {
+    let mut lines = Vec::new();
+    let fmt = |label: &str, m: &yori_client::sandbox::Mount| {
+        format!("{label} {} -> /workspace/{}", sanitize_terminal(&m.host_path), sanitize_terminal(&m.guest_name))
+    };
+    if !phase_may_have_running_vm(state.phase) {
+        return state.config.mounts.iter().map(|m| fmt("mount:  ", m)).collect();
+    }
+    match &state.effective_mounts {
+        Some(live) if live == &state.config.mounts => {
+            lines.extend(live.iter().map(|m| fmt("mount:  ", m)));
+        }
+        Some(live) => {
+            if live.is_empty() {
+                lines.push("mounts (live): none".into());
+            } else {
+                lines.extend(live.iter().map(|m| fmt("mount (live):", m)));
+            }
+            if state.config.mounts.is_empty() {
+                lines.push("mounts (configured): none".into());
+            } else {
+                lines.extend(state.config.mounts.iter().map(|m| fmt("mount (configured):", m)));
+            }
+        }
+        None => {
+            lines.push("mounts (live): unknown".into());
+            if state.config.mounts.is_empty() {
+                lines.push("mounts (configured): none".into());
+            } else {
+                lines.extend(state.config.mounts.iter().map(|m| fmt("mount (configured):", m)));
+            }
+        }
+    }
+    lines
 }
 
 fn format_network_summary(state: &State) -> String {
@@ -286,5 +327,29 @@ mod tests {
         let safe = sanitize_terminal(dirty_path);
         assert!(!safe.contains('\u{202e}') && !safe.contains('\u{2028}') && !safe.contains('\x1b'));
         assert!(safe.contains("\\u{202e}") && safe.contains("\\u{2028}"));
+    }
+
+    #[test]
+    fn mount_display_distinguishes_live_configured_and_unknown_mounts() {
+        let mount_a = yori_client::sandbox::Mount { host_path: "/tmp/a".into(), guest_name: "a".into() };
+        let mount_b = yori_client::sandbox::Mount { host_path: "/tmp/b".into(), guest_name: "b".into() };
+        let mut s = sample_state(ResourceMode::Auto, None);
+        s.config.mounts = vec![];
+        s.effective_mounts = Some(vec![mount_a.clone()]);
+        assert_eq!(format_mount_lines(&s), vec!["mount (live): /tmp/a -> /workspace/a", "mounts (configured): none"]);
+
+        s.config.mounts = vec![mount_b];
+        s.effective_mounts = Some(vec![]);
+        assert_eq!(format_mount_lines(&s), vec!["mounts (live): none", "mount (configured): /tmp/b -> /workspace/b"]);
+
+        s.effective_mounts = None;
+        assert_eq!(
+            format_mount_lines(&s),
+            vec!["mounts (live): unknown", "mount (configured): /tmp/b -> /workspace/b"]
+        );
+
+        s.config.mounts = vec![mount_a.clone()];
+        s.effective_mounts = Some(vec![mount_a]);
+        assert_eq!(format_mount_lines(&s), vec!["mount:   /tmp/a -> /workspace/a"]);
     }
 }

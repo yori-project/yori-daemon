@@ -128,3 +128,38 @@ fn try_find_existing_generations_rejects_noncanonical_and_symlinked_entries() {
     assert!(matches!(err, SandboxError::RecoveryRequired(_)), "unexpected error: {err}");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[cfg(unix)]
+#[test]
+fn stage_seed_dir_rejects_symlinked_dir_and_unexpected_entries_preserving_retired_keys() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = std::env::temp_dir().join(format!("yori-sb-seed-guard-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let outside = root.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::set_permissions(&outside, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(outside.join("secret.txt"), b"host-secret").unwrap();
+    let link_seed = root.join("seed-link");
+    std::os::unix::fs::symlink(&outside, &link_seed).unwrap();
+
+    let cfg = crate::config::SandboxConfig::default();
+    let host = crate::provider::HostIdentity {
+        public_key: yori_net::DeviceKey::generate().unwrap().public().to_string(),
+        host_name: "mac".into(),
+        linux_daemon_bin: None,
+    };
+    let err = stage_seed_dir_in(&link_seed, &cfg, &host).expect_err("symlinked seed dir must fail");
+    assert!(matches!(err, SandboxError::Config(_)), "unexpected error: {err}");
+    assert_eq!(fs::metadata(&outside).unwrap().permissions().mode() & 0o777, 0o755);
+
+    let real_seed = root.join("seed-real");
+    fs::create_dir_all(&real_seed).unwrap();
+    let old_key = yori_net::DeviceKey::generate().unwrap().public().to_string();
+    fs::write(real_seed.join("host.pub"), format!("{old_key}\n")).unwrap();
+    fs::write(real_seed.join("unexpected.txt"), b"leak").unwrap();
+    assert!(stage_seed_dir_in(&real_seed, &cfg, &host).is_err(), "unexpected file in seed/ must fail");
+    fs::remove_file(real_seed.join("unexpected.txt")).unwrap();
+    stage_seed_dir_in(&real_seed, &cfg, &host).unwrap();
+    assert_eq!(fs::read_to_string(real_seed.join("retired-hosts.pub")).unwrap().trim(), old_key);
+    let _ = fs::remove_dir_all(&root);
+}

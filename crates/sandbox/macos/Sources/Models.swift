@@ -66,6 +66,7 @@ struct ControlResponse: Codable {
     let effective_cpus: Int?
     let effective_memory_mib: UInt64?
     let target_memory_mib: UInt64?
+    let effective_mounts: [MountSpec]?
 }
 
 struct GuestReadyEvent: Codable {
@@ -96,6 +97,7 @@ final class VmState: @unchecked Sendable {
     private let network: NetworkMode
     private let configHash: String
     private let generation: UInt64?
+    private let effectiveMounts: [MountSpec]
     private let dynamicMemory: Bool
     private var effectiveCpus: Int?
     private var effectiveMemoryMiB: UInt64?
@@ -108,11 +110,13 @@ final class VmState: @unchecked Sendable {
         generation: UInt64? = nil,
         effectiveCpus: Int? = nil,
         effectiveMemoryMiB: UInt64? = nil,
-        dynamicMemory: Bool = false
+        dynamicMemory: Bool = false,
+        effectiveMounts: [MountSpec] = []
     ) {
         self.network = network
         self.configHash = configHash
         self.generation = generation
+        self.effectiveMounts = effectiveMounts
         self.dynamicMemory = dynamicMemory
         self.effectiveCpus = effectiveCpus
         self.effectiveMemoryMiB = effectiveMemoryMiB
@@ -193,7 +197,8 @@ final class VmState: @unchecked Sendable {
             method: nil,
             effective_cpus: effectiveCpus,
             effective_memory_mib: effectiveMemoryMiB,
-            target_memory_mib: targetMemoryMiB
+            target_memory_mib: targetMemoryMiB,
+            effective_mounts: effectiveMounts
         )
     }
 }

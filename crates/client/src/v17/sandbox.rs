@@ -352,6 +352,9 @@ fn state_safe_to_show(state: State) -> State {
         last_operation: state.last_operation.map(|o| OperationOutcome { error: o.error.map(|e| peer_text(&e)), ..o }),
         detail: peer_text(&state.detail),
         problems: state.problems.into_iter().map(|p| peer_text(&p)).collect(),
+        effective_mounts: state.effective_mounts.map(|ms| {
+            ms.into_iter().map(|m| Mount { host_path: m.host_path, guest_name: peer_text(&m.guest_name) }).collect()
+        }),
         ..state
     }
 }

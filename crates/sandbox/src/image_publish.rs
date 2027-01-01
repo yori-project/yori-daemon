@@ -54,6 +54,9 @@ pub(crate) fn resolve_base_image_cached_with_policy(
     if let Some(pre) = preverified {
         let legacy_lock = lock_legacy_if_backing(&image_dir, pre, ctx.cancelled)?;
         if ctx.cache.lock().unwrap().as_ref().is_some_and(|snap| snap.matches_disk(pre)) {
+            if legacy_lock.is_none() {
+                reclaim_verified_owned_backup(&image_dir);
+            }
             return Ok(LockedBaseImage { layout: pre.clone(), _legacy_lock: legacy_lock });
         }
     }
@@ -74,6 +77,7 @@ fn resolve_base_image_locked_with_policy(
     recover_interrupted_image_publish(&image_dir, img_lock);
     match inspect_base_image_with_policy(&image_dir, allow_unsigned) {
         ImageStatus::Ready(layout) if image_layout_usable(&layout, allow_unsigned) => {
+            reclaim_verified_owned_backup(&image_dir);
             return Ok(LockedBaseImage { layout, _legacy_lock: None });
         }
         ImageStatus::Corrupt(why) => return Err(SandboxError::ImageCorrupt(why)),
@@ -249,6 +253,14 @@ fn is_owned_backup_dir(backup: &Path, image_dir: &Path) -> bool {
     fs::symlink_metadata(&marker).is_ok_and(|m| m.is_file())
         && fs::read_to_string(&marker).is_ok_and(|s| s == expected_staging_owner(image_dir))
         && ensure_known_image_files(backup, true).is_ok()
+}
+
+fn reclaim_verified_owned_backup(image_dir: &Path) {
+    let backup = image_backup_path(image_dir);
+    if is_owned_backup_dir(&backup, image_dir) {
+        let _ = fs::remove_dir_all(&backup);
+        let _ = sync_parent_dir(image_dir);
+    }
 }
 
 fn restore_interrupted_backup(image_dir: &Path) {

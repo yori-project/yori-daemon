@@ -4,6 +4,7 @@
 //! private keys, state, or configuration folders into the sandbox VM.
 
 use crate::config::{MountSpec, SandboxPaths};
+use crate::path_identity::PathAnchor;
 use crate::provider::SandboxError;
 use std::fs;
 use std::path::Path;
@@ -81,56 +82,24 @@ pub fn validate_mount(mount: &MountSpec, paths: &SandboxPaths) -> Result<std::pa
 }
 
 fn reject_sensitive_paths(canonical: &Path, paths: &SandboxPaths) -> Result<(), SandboxError> {
+    let candidate = PathAnchor::for_existing(canonical)?;
     if let Some(home) = &paths.user_home {
-        let resolved_home = resolve_path_preserving_missing(home)?;
-        if canonical == resolved_home {
+        let resolved_home = PathAnchor::for_protected(home)?;
+        if candidate.same_dir(&resolved_home) {
             return Err(SandboxError::Config(
                 "refusing to mount entire home directory; select a specific project folder".into(),
             ));
         }
     }
     for sensitive in collect_sensitive_dirs(paths) {
-        let resolved = resolve_path_preserving_missing(&sensitive)?;
-        if canonical.starts_with(&resolved) || resolved.starts_with(canonical) {
+        let resolved = PathAnchor::for_protected(&sensitive)?;
+        if candidate.overlaps_protected(&resolved) {
             return Err(SandboxError::Config(
                 "refusing to mount a folder overlapping Yori's private keys or state".into(),
             ));
         }
     }
     Ok(())
-}
-
-/// Canonicalize `path`, or its nearest existing ancestor plus any not-yet-created
-/// trailing components, failing closed on any error other than `NotFound`.
-fn resolve_path_preserving_missing(path: &Path) -> Result<std::path::PathBuf, SandboxError> {
-    let mut missing_tail = Vec::new();
-    let mut cur = path;
-    loop {
-        match fs::canonicalize(cur) {
-            Ok(mut base) => {
-                for comp in missing_tail.into_iter().rev() {
-                    base.push(comp);
-                }
-                return Ok(base);
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let Some(name) = cur.file_name() else {
-                    return Ok(path.to_path_buf());
-                };
-                missing_tail.push(name.to_os_string());
-                let Some(parent) = cur.parent() else {
-                    return Ok(path.to_path_buf());
-                };
-                cur = parent;
-            }
-            Err(e) => {
-                return Err(SandboxError::Config(format!(
-                    "cannot inspect protected Yori path '{}': {e}",
-                    path.display()
-                )));
-            }
-        }
-    }
 }
 
 fn collect_sensitive_dirs(paths: &SandboxPaths) -> Vec<std::path::PathBuf> {

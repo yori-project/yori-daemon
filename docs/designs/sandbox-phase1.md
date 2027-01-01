@@ -168,7 +168,7 @@ Capability: `sandbox` (registered in `yori-schema`, generated into
     `restart_needed`, `verified_key`, `fingerprint`, `udp_addr`, `busy`,
     `active_operation`, `progress` with enum `stage` + `done_bytes`/`total_bytes`,
     `last_operation`, `problems[]`, `effective_cpus`, `effective_memory_mib`,
-    `target_memory_mib`, `state_rev`)
+    `target_memory_mib`, `effective_mounts`, `state_rev`)
   - `SandboxAccepted = 711`
   - `SandboxCloned = 712`
 

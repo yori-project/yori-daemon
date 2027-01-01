@@ -195,3 +195,39 @@ fn image_publish_protects_unowned_backup_and_skips_absent_readonly_legacy() {
     fs::set_permissions(&ro_app, fs::Permissions::from_mode(0o755)).unwrap();
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn verified_live_image_reclaims_leftover_owned_backup_but_preserves_unowned() {
+    use crate::image_publish::{ImageResolveCtx, resolve_base_image_cached_with_policy};
+    let root = std::env::temp_dir().join(format!("yori-sb-reclaim-prev-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let paths = crate::SandboxPaths::for_daemon(root.join("yori"), None, None, Some(root.clone()), None);
+    let img_dir = paths.image_dir();
+    fs::create_dir_all(&img_dir).unwrap();
+    for (name, bytes) in [("vmlinux", b"k".as_slice()), ("initrd.img", b"i"), ("rootfs.img", b"r")] {
+        fs::write(img_dir.join(name), bytes).unwrap();
+    }
+    let manifest = crate::image::ImageManifest {
+        version: "0.3.0-debian12".into(),
+        arch: "aarch64".into(),
+        kernel: "vmlinux".into(),
+        kernel_sha256: crate::image::sha256_file(&img_dir.join("vmlinux")).unwrap(),
+        initrd: "initrd.img".into(),
+        initrd_sha256: crate::image::sha256_file(&img_dir.join("initrd.img")).unwrap(),
+        rootfs: "rootfs.img".into(),
+        rootfs_sha256: crate::image::sha256_file(&img_dir.join("rootfs.img")).unwrap(),
+    };
+    fs::write(img_dir.join(IMAGE_MANIFEST_FILE), serde_json::to_vec(&manifest).unwrap()).unwrap();
+    let backup = img_dir.with_file_name("debian-arm64.yori-prev");
+    fs::create_dir_all(&backup).unwrap();
+    fs::write(backup.join("rootfs.img"), b"old").unwrap();
+    fs::write(backup.join(".yori-image-backup"), b"yori-image-target:debian-arm64\n").unwrap();
+
+    let never = AtomicBool::new(false);
+    let lock = acquire_image_cache_lock(&img_dir, &never).unwrap();
+    let cache = std::sync::Mutex::new(None);
+    let ctx = ImageResolveCtx { paths: &paths, cache: &cache, cancelled: &never };
+    resolve_base_image_cached_with_policy(ctx, None, &mut |_| {}, &lock, true).unwrap();
+    assert!(!backup.exists(), "verified live image must reclaim owned leftover .yori-prev backup");
+    let _ = fs::remove_dir_all(&root);
+}

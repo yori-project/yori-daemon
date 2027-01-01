@@ -147,9 +147,13 @@ async fn missing_metadata_orphan_reset_clears_all_generations_from_reservation_t
     let mgr = Arc::new(yori_sandbox::SandboxManager::with_provider(paths.clone(), Box::new(StubSupportedProvider)));
     daemon.sandbox.state.lock().unwrap().manager = Some(mgr.clone());
 
-    let op_id =
-        daemon.reserve_and_persist_operation(&mgr, yori_sandbox::OperationKind::ResetDisk, Some(0)).await.unwrap();
-    daemon.do_sandbox_reset(op_id, Some(0)).await.unwrap();
+    assert!(
+        daemon.reserve_and_persist_operation(&mgr, yori_sandbox::OperationKind::ResetDisk, Some(0)).await.is_err(),
+        "scoped Some(0) reset must refuse missing-metadata multi-generation sweep without --all-generations"
+    );
+    assert!(paths.generation_dir(1).exists() && paths.generation_dir(2).exists());
+    let op_id = daemon.reserve_and_persist_operation(&mgr, yori_sandbox::OperationKind::ResetDisk, None).await.unwrap();
+    daemon.do_sandbox_reset(op_id, None).await.unwrap();
 
     assert!(!paths.generation_dir(1).exists(), "orphan gen-1 must be removed");
     assert!(!paths.generation_dir(2).exists(), "orphan gen-2 must be removed");
@@ -331,6 +335,7 @@ async fn stale_refresh_seq_does_not_overwrite_newer_applied_state() {
         effective_cpus: None,
         effective_memory_mib: None,
         target_memory_mib: None,
+        effective_mounts: None,
     };
     assert!(daemon.apply_refreshed_state(loaded_running_state(revs, 3, ep.clone()), None, None).is_none());
     {
@@ -384,5 +389,12 @@ async fn all_generations_reset_sweeps_older_orphan_and_rejects_mismatched_scope_
     }
     assert!(daemon.duplicate_or_busy_action(1, yori_sandbox::OperationKind::ResetDisk, Some(2)).is_ok());
     assert!(daemon.duplicate_or_busy_action(2, yori_sandbox::OperationKind::ResetDisk, None).is_err());
+    {
+        let mut s = daemon.sandbox.state.lock().unwrap();
+        s.active.active_operation = Some((43, yori_sandbox::OperationKind::Stop));
+        s.active_reset_scope = None;
+    }
+    assert!(daemon.duplicate_or_busy_action(3, yori_sandbox::OperationKind::Stop, Some(2)).is_ok());
+    assert!(daemon.duplicate_or_busy_action(4, yori_sandbox::OperationKind::Stop, Some(1)).is_err());
     let _ = std::fs::remove_dir_all(&root);
 }

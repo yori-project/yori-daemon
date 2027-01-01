@@ -133,19 +133,34 @@ def _materialize_git_batches(staging_fd: int, entries: list[tuple[int, bytes]], 
         os.close(project_fd)
 
 
+def _read_tree_within_budget(staging_fd: int, run_as_yori: Callable, fsize_limit: int, deadline: float) -> str | None:
+    rt = clone_base._run_bounded(
+        run_as_yori,
+        ["git", "-C", "project", "read-tree", "HEAD"],
+        deadline,
+        {"cwd_fd": staging_fd, "fsize_limit": max(0, fsize_limit)},
+    )
+    if rt.returncode == 0:
+        return None
+    if rt.returncode in (-signal.SIGXFSZ, 128 + signal.SIGXFSZ):
+        return "expanded git checkout exceeds 2 GiB limit"
+    return clone_base._safe_text(rt.stderr) or "git read-tree failed"
+
+
 def _checkout_git_within_budget(staging_fd: int, run_as_yori: Callable, max_expanded: int, deadline: float) -> str | None:
-    if clone_base._dir_size_at(staging_fd, "project", max_expanded) is None:
+    initial_git_bytes = clone_base._dir_size_at(staging_fd, "project", max_expanded)
+    if initial_git_bytes is None:
         return "expanded git checkout exceeds 2 GiB limit"
-    rt = clone_base._run_bounded(run_as_yori, ["git", "-C", "project", "read-tree", "HEAD"], deadline, {"cwd_fd": staging_fd})
-    if rt.returncode != 0:
-        return clone_base._safe_text(rt.stderr) or "git read-tree failed"
-    # Measure `.git` AFTER `read-tree HEAD` so `.git/index` is counted in the write-time budget.
-    git_bytes = clone_base._dir_size_at(staging_fd, "project", max_expanded)
-    if git_bytes is None:
-        return "expanded git checkout exceeds 2 GiB limit"
-    entries, tree_err = _collect_git_tree_entries(staging_fd, run_as_yori, max_expanded - git_bytes, deadline)
+    # Enforce member-count and total-size limits BEFORE materializing `.git/index`.
+    entries, tree_err = _collect_git_tree_entries(staging_fd, run_as_yori, max_expanded - initial_git_bytes, deadline)
     if tree_err or entries is None:
         return tree_err or "failed to measure git checkout size"
+    if err := _read_tree_within_budget(staging_fd, run_as_yori, max_expanded - initial_git_bytes, deadline):
+        return err
+    # Re-measure `.git` AFTER `read-tree HEAD` so `.git/index` is counted in the write-time budget.
+    git_bytes = clone_base._dir_size_at(staging_fd, "project", max_expanded)
+    if git_bytes is None or sum(sz for sz, _ in entries) > max_expanded - git_bytes:
+        return "expanded git checkout exceeds 2 GiB limit"
     if err := _materialize_git_batches(staging_fd, entries, run_as_yori, git_bytes, (max_expanded, deadline)):
         return err
     clone_base._run_bounded(run_as_yori, ["git", "-C", "project", "update-index", "-q", "--refresh"], deadline, {"cwd_fd": staging_fd})

@@ -62,6 +62,9 @@ pub struct SandboxEndpoint {
     /// Current dynamic memory balloon target in MiB, if active.
     #[serde(default)]
     pub target_memory_mib: Option<u64>,
+    /// Live VirtioFS mounts active in the running VM, if reported by the supervisor.
+    #[serde(default)]
+    pub effective_mounts: Option<Vec<crate::config::MountSpec>>,
 }
 
 /// Structured progress stage for long-running sandbox operations (D27: daemon
@@ -203,23 +206,11 @@ impl SandboxStatus {
     }
 
     pub fn image_missing(detail: impl Into<String>) -> Self {
-        Self {
-            phase: SandboxPhase::ImageMissing,
-            endpoint: None,
-            detail: Some(detail.into()),
-            restart_needed: false,
-            spawned_new: false,
-        }
+        Self::with_phase(SandboxPhase::ImageMissing, detail)
     }
 
     pub fn unsupported(detail: impl Into<String>) -> Self {
-        Self {
-            phase: SandboxPhase::Unsupported,
-            endpoint: None,
-            detail: Some(detail.into()),
-            restart_needed: false,
-            spawned_new: false,
-        }
+        Self::with_phase(SandboxPhase::Unsupported, detail)
     }
 
     pub fn error(detail: impl Into<String>) -> Self {
@@ -315,15 +306,13 @@ pub trait SandboxProvider: Send + Sync {
         false
     }
 
-    /// Fast local prerequisite check run before downloading a multi-GB base
-    /// image (verifying helper availability, config validity, and startable state).
+    /// Fast local prerequisite check run before downloading a multi-GB base image.
     fn preflight_start(&self, config: &SandboxConfig) -> Result<(), SandboxError> {
         let _ = config;
         Ok(())
     }
 
-    /// Ensure the signed base image is present and verified locally (downloading
-    /// if missing) before taking config locks to launch a VM.
+    /// Ensure the signed base image is present and verified locally before launching.
     fn ensure_base_image_with_progress(
         &self,
         on_progress: &mut dyn FnMut(SandboxProgress),

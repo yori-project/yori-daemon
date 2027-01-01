@@ -325,10 +325,10 @@ impl Daemon {
         let Some((active_id, _)) = s.active.active_operation.filter(|(_, k)| *k == kind) else {
             bail!("a sandbox operation is already in progress");
         };
-        if kind == yori_sandbox::OperationKind::ResetDisk
-            && (s.active_reset_scope != Some(expected_generation)
-                || !reset_state::reset_generation_matches(&s.active, expected_generation))
-        {
+        if !reset_state::reset_generation_matches(&s.active, expected_generation) {
+            bail!("sandbox generation changed; refresh and retry");
+        }
+        if kind == yori_sandbox::OperationKind::ResetDisk && s.active_reset_scope != Some(expected_generation) {
             bail!("another sandbox reset with a different scope is already in progress");
         }
         Ok(ServerMsg::Sandbox { id, reply: Reply::Accepted { operation_id: active_id } })

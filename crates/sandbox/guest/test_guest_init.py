@@ -700,6 +700,38 @@ class StagedArchiveCloneTests(unittest.TestCase):
             self.assertTrue(os.path.islink(os.path.join(projects, ".yori-clone-456-abcdef012345")))
             self.assertTrue(os.path.exists(os.path.join(outside, "clone-ext.bundle")))
 
+    def test_git_tree_limits_run_before_read_tree_and_constrain_index_write(self):
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "src")
+            os.makedirs(src)
+            subprocess.run(["git", "init", "-q", src], check=True)
+            with open(os.path.join(src, "big.bin"), "wb") as f:
+                f.write(b"a" * 80_000)
+            subprocess.run(["git", "-C", src, "add", "."], check=True)
+            subprocess.run(["git", "-C", src, "-c", "user.name=T", "-c", "user.email=t@e", "commit", "-qm", "init"], check=True)
+            bundle = os.path.join(tmp, "big.bundle")
+            subprocess.run(["git", "-C", src, "bundle", "create", "-q", bundle, "HEAD", "--branches", "--tags"], check=True)
+
+            seen_cmds: list[tuple[list[str], int | None]] = []
+            def track_cmd(cmd, capture=True, timeout=None, opts=None):
+                seen_cmds.append((list(cmd), (opts or {}).get("fsize_limit")))
+                return _run_local_cmd(cmd, capture=capture, timeout=timeout, opts=opts)
+
+            # Over-budget tree must fail during `ls-tree` BEFORE `read-tree` ever runs.
+            over_res = vsock._clone_git_bundle(bundle, os.path.join(tmp, "over"), track_cmd, opts=vsock.CloneOptions(max_expanded=30_000))
+            self.assertFalse(over_res["ok"])
+            self.assertFalse(any("read-tree" in c for c, _ in seen_cmds), f"read-tree ran despite tree over limit: {seen_cmds}")
+
+            seen_cmds.clear()
+            ok_res = vsock._clone_git_bundle(bundle, os.path.join(tmp, "ok"), track_cmd, opts=vsock.CloneOptions(max_expanded=500_000))
+            self.assertTrue(ok_res["ok"], ok_res)
+            ls_idx = next(i for i, (c, _) in enumerate(seen_cmds) if "ls-tree" in c)
+            rt_idx = next(i for i, (c, _) in enumerate(seen_cmds) if "read-tree" in c)
+            self.assertLess(ls_idx, rt_idx, "ls-tree must run before read-tree")
+            self.assertIsNotNone(seen_cmds[rt_idx][1], "read-tree must run with an RLIMIT_FSIZE cap")
+
 
 if __name__ == "__main__":
     unittest.main()

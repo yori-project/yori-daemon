@@ -17,22 +17,35 @@ pub(super) fn load_active_for_operation(
             if matches!(kind, yori_sandbox::OperationKind::ResetDisk | yori_sandbox::OperationKind::Stop)
                 && !mgr.paths().active_state_file().exists() =>
         {
-            if !mgr.is_supported() {
-                bail!("sandbox operation is not supported on this host");
-            }
-            if expected_generation.is_some_and(|want| want != 0) {
-                bail!("sandbox generation changed; refresh and retry");
-            }
-            if kind == yori_sandbox::OperationKind::Stop {
-                // Keep active_generation = None, next_generation = 1 so orphan
-                // RecoveryRequired stays enforced while durably recording Stop.
-                Ok(ActiveState::default())
-            } else {
-                synthetic_recovery_reset_state(mgr)
-            }
+            load_missing_metadata_active(mgr, kind, expected_generation)
         }
         Err(err) => Err(anyhow::Error::from(err)),
     }
+}
+
+fn load_missing_metadata_active(
+    mgr: &SandboxManager,
+    kind: yori_sandbox::OperationKind,
+    expected_generation: Option<u64>,
+) -> Result<ActiveState> {
+    if !mgr.is_supported() {
+        bail!("sandbox operation is not supported on this host");
+    }
+    if expected_generation.is_some_and(|want| want != 0) {
+        bail!("sandbox generation changed; refresh and retry");
+    }
+    if kind == yori_sandbox::OperationKind::Stop {
+        // Keep active_generation = None, next_generation = 1 so orphan
+        // RecoveryRequired stays enforced while durably recording Stop.
+        return Ok(ActiveState::default());
+    }
+    let synthetic = synthetic_recovery_reset_state(mgr)?;
+    if expected_generation.is_some() && synthetic.intent.is_some() {
+        bail!(
+            "sandbox metadata (active.json) is missing while orphaned generations exist on disk; pass --all-generations to wipe every generation"
+        );
+    }
+    Ok(synthetic)
 }
 
 pub(super) async fn persist_operation_outcome(

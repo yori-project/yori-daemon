@@ -24,6 +24,7 @@ pub(crate) mod macos_locks;
 mod macos_runtime;
 mod migration;
 pub mod mounts;
+mod path_identity;
 pub mod paths;
 pub mod protocol;
 pub mod provider;

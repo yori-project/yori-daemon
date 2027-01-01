@@ -144,6 +144,7 @@ pub(super) fn told() -> Vec<ServerMsg> {
             target_memory_mib: (idx % 2 == 0).then_some(2048),
             state_rev: (idx as u64) + 1,
             active_operation: (idx == 1).then_some(ActiveOperation { id: 2, kind: OperationKind::Start }),
+            effective_mounts: (idx % 2 == 0).then(|| base_config.mounts.clone()),
         };
         replies.push(Reply::State(Box::new(state)));
     }

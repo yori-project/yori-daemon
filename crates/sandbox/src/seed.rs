@@ -17,11 +17,13 @@ pub struct GuestSeedConfig {
     pub mounts: Vec<String>,
 }
 
+const ALLOWED_SEED_FILES: &[&str] = &["host.pub", "retired-hosts.pub", "sandbox-config.json", "yori-linux-aarch64"];
+
 /// Stage the read-only VirtioFS `seed/` folder inside `seed_dir` containing
 /// ONLY the host's public key (never `device.key`), guest bootstrap config,
 /// and optional `yori-linux-aarch64` binary.
 pub fn stage_seed_dir_in(seed: &Path, config: &SandboxConfig, host: &HostIdentity) -> Result<(), SandboxError> {
-    create_private_dir(seed)?;
+    ensure_safe_seed_dir(seed)?;
     let key_trimmed = host.public_key.trim();
     if key_trimmed.is_empty() {
         return Err(SandboxError::Config("host public key is required to pair sandbox".into()));
@@ -42,6 +44,52 @@ pub fn stage_seed_dir_in(seed: &Path, config: &SandboxConfig, host: &HostIdentit
     atomic_write_private(&seed.join("sandbox-config.json"), &encoded)?;
 
     sync_staged_daemon(seed, host.linux_daemon_bin.as_deref())
+}
+
+fn ensure_safe_seed_dir(seed: &Path) -> Result<(), SandboxError> {
+    match fs::symlink_metadata(seed) {
+        Ok(meta) if meta.file_type().is_dir() => {
+            verify_seed_entries(seed)?;
+            #[cfg(unix)]
+            fs::set_permissions(seed, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+                .map_err(|e| SandboxError::Io(format!("chmod {}: {e}", seed.display())))?;
+            Ok(())
+        }
+        Ok(_) => Err(SandboxError::Config(format!(
+            "refusing to share symlinked or non-directory sandbox seed folder {}",
+            seed.display()
+        ))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => create_verified_seed_dir(seed),
+        Err(e) => Err(SandboxError::Io(format!("inspect {}: {e}", seed.display()))),
+    }
+}
+
+fn create_verified_seed_dir(seed: &Path) -> Result<(), SandboxError> {
+    create_private_dir(seed)?;
+    let meta =
+        fs::symlink_metadata(seed).map_err(|err| SandboxError::Io(format!("inspect {}: {err}", seed.display())))?;
+    if !meta.file_type().is_dir() {
+        return Err(SandboxError::Config(format!("sandbox seed path {} is not a real directory", seed.display())));
+    }
+    Ok(())
+}
+
+fn verify_seed_entries(seed: &Path) -> Result<(), SandboxError> {
+    let entries = fs::read_dir(seed).map_err(|e| SandboxError::Io(format!("read {}: {e}", seed.display())))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| SandboxError::Io(format!("read entry in {}: {e}", seed.display())))?;
+        let ft = entry.file_type().map_err(|e| SandboxError::Io(format!("stat {}: {e}", entry.path().display())))?;
+        let fname = entry.file_name();
+        let allowed = fname.to_str().is_some_and(|n| ALLOWED_SEED_FILES.contains(&n));
+        if !ft.is_file() || !allowed {
+            return Err(SandboxError::Config(format!(
+                "unexpected or unsafe entry '{}' in sandbox seed folder {}; inspect or run Reset disk",
+                fname.to_string_lossy(),
+                seed.display()
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Stage `seed/` at the default instance path.

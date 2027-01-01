@@ -34,7 +34,8 @@ struct YoriVmMain {
             generation: spec.generation,
             effectiveCpus: spec.cpus,
             effectiveMemoryMiB: spec.memory_mib,
-            dynamicMemory: spec.dynamic_memory ?? false
+            dynamicMemory: spec.dynamic_memory ?? false,
+            effectiveMounts: spec.mounts
         )
         let vmLockFd = acquireVmLock(stateDir: spec.state_dir)
         guard vmLockFd >= 0 else {
