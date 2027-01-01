@@ -2,6 +2,7 @@
 
 use crate::clone_pack::{open_verified_source_dir, package_host_project};
 use std::fs;
+use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -126,5 +127,50 @@ fn git_clone_rejects_fifo_metadata_symlinked_objects_info_and_submodules() {
         .expect_err("FIFO at .git/config must fail immediately");
     assert!(fifo_err.to_string().contains("regular file"), "unexpected error: {fifo_err}");
     assert!(started.elapsed() < Duration::from_secs(2), "FIFO open must never block");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn shallow_git_repo_and_renamed_source_checkout_are_rejected() {
+    let root = std::env::temp_dir().join(format!("yori-sb-git-shallow-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let (upstream, shallow, moved, staging) =
+        (root.join("upstream"), root.join("shallow"), root.join("moved"), root.join("staging"));
+    for d in [&upstream, &staging] {
+        fs::create_dir_all(d).unwrap();
+    }
+    let git = |dir: &Path, args: &[&str]| {
+        assert!(Command::new("git").current_dir(dir).args(args).status().unwrap().success());
+    };
+    for a in [&["init", "-q"][..], &["config", "user.name", "T"], &["config", "user.email", "t@e.test"]] {
+        git(&upstream, a);
+    }
+    for (f, body, msg) in [("a.txt", "1\n", "c1"), ("b.txt", "2\n", "c2")] {
+        fs::write(upstream.join(f), body).unwrap();
+        git(&upstream, &["add", f]);
+        git(&upstream, &["commit", "-q", "-m", msg]);
+    }
+    let file_url = format!("file://{}", fs::canonicalize(&upstream).unwrap().display());
+    git(&root, &["clone", "-q", "--depth", "1", &file_url, shallow.to_str().unwrap()]);
+    let canon_sh = fs::canonicalize(&shallow).unwrap();
+    let sh_fd = open_verified_source_dir(&canon_sh).unwrap();
+    let err = package_host_project(
+        &sh_fd,
+        &canon_sh,
+        &staging,
+        "sh",
+        Duration::from_secs(5),
+        &Arc::new(AtomicBool::new(false)),
+    )
+    .expect_err("shallow checkout must be refused before creating an unclonable bundle");
+    assert!(err.to_string().contains("shallow"), "unexpected error: {err}");
+
+    // Renaming the source checkout after `IsolatedGitDir::prepare` must fail `verify_unchanged`.
+    let canon_up = fs::canonicalize(&upstream).unwrap();
+    let up_fd = open_verified_source_dir(&canon_up).unwrap();
+    let isolated = super::IsolatedGitDir::prepare(&up_fd, &staging, "pin-test").unwrap();
+    assert!(isolated.verify_unchanged(&up_fd).is_ok());
+    fs::rename(&canon_up, &moved).unwrap();
+    assert!(isolated.verify_unchanged(&up_fd).is_err(), "renamed source checkout must fail verification");
     let _ = fs::remove_dir_all(&root);
 }

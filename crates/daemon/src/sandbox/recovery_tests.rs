@@ -338,3 +338,39 @@ fn fenced_reset_retry_does_not_inherit_prior_unconditional_orphan_sweep() {
     assert!(paths.generation_dir(2).join("disk.img").is_file(), "gen 2 must survive fenced gen-1 retry");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn reset_refuses_mixed_route_legacy_sandbox_entry_until_explicitly_resolved() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-mixed-reset-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let yori_home = root.join("yori-home");
+    std::fs::create_dir_all(&yori_home).unwrap();
+    let mut cfg =
+        Config::new(Some(yori_home.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = yori_home;
+    let daemon = Daemon::start(cfg).await.unwrap();
+
+    let key = DeviceKey::generate().unwrap().public();
+    daemon
+        .write_trust(move |t| {
+            t.add_machine(
+                key,
+                "Mac Sandbox",
+                &["127.0.0.1:41234".into(), "10.0.0.9:4710".into()],
+                yori_net::trust::Gives::Owner,
+                1,
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    daemon.sandbox.state.lock().unwrap().legacy_sandbox_key = Some(key);
+    let err = daemon
+        .ensure_no_host_grants_for_reset(&[key])
+        .await
+        .expect_err("mixed-route legacy sandbox entry must block reset until resolved");
+    assert!(err.to_string().contains("non-loopback routes"), "unexpected error: {err}");
+    assert!(daemon.forget_sandbox_machine(key, true).await.is_err());
+    assert!(daemon.store(|t| t.machine(&key).is_some()).unwrap(), "mixed-route entry must NOT be auto-deleted");
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -5,6 +5,7 @@
 //! follow behind the same interface). `yori-daemon` owns [`SandboxManager`]
 //! and exposes sandbox lifecycle over `m1/sandbox.proto`.
 
+mod clone_fs;
 mod clone_git;
 mod clone_pack;
 mod clone_stream;

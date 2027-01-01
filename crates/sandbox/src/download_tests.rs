@@ -63,13 +63,15 @@ fn recover_interrupted_image_publish_reclaims_verified_abandoned_staging_dirs_on
     assert!(custom.join("keep.txt").is_file(), "staging dir with unrelated file must be preserved");
     assert!(outside.join("rootfs.img").is_file(), "symlink target must not be deleted");
 
-    // Even if `image_dir` itself matches the staging naming pattern, recovery must never delete it.
+    // Even if `image_dir` itself matches the staging naming pattern, recovery must never delete it,
+    // and a leftover owner marker from a crash right after rename is cleaned up cleanly.
     let named_like_staging = root.join(".staging-image-42");
     fs::create_dir_all(&named_like_staging).unwrap();
     fs::write(named_like_staging.join(".yori-image-staging"), b"yori-image-target:.staging-image-42\n").unwrap();
     fs::write(named_like_staging.join("rootfs.img"), b"live").unwrap();
     recover_interrupted_image_publish(&named_like_staging, &lock);
     assert!(named_like_staging.join("rootfs.img").is_file(), "configured target itself must never be deleted");
+    assert!(!named_like_staging.join(".yori-image-staging").exists(), "post-rename marker must be cleaned up");
 
     let unique = create_unique_staging_dir(&image_dir, &lock).unwrap();
     assert_ne!(unique, custom, "unique staging dir must never collide with or delete pre-existing custom dir");

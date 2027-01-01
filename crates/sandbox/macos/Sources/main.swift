@@ -266,6 +266,11 @@ struct YoriVmMain {
         check(expanded != nil && expanded! > 6 * gib, "must expand immediately when guest memory demand grows")
         let pressured = balloon.nextTarget(currentBytes: 8 * gib, pressure: .critical, guest: nil, surplusDuration: 0)
         check(pressured == 1 * gib, "critical host memory pressure must reclaim down to floor immediately")
+        let busy6GiB = GuestMemoryStats(totalKiB: 8 * 1024 * 1024, availableKiB: 2 * 1024 * 1024) // ~6 GiB active
+        let warnBusy = balloon.nextTarget(currentBytes: 8 * gib, pressure: .warning, guest: busy6GiB, surplusDuration: 0)
+        check(warnBusy != nil && warnBusy! >= 6 * gib && warnBusy! < 8 * gib, "warning pressure must reclaim surplus without dropping below active working set")
+        let critBusy = balloon.nextTarget(currentBytes: 8 * gib, pressure: .critical, guest: busy6GiB, surplusDuration: 0)
+        check(critBusy != nil && critBusy! >= 6 * gib && critBusy! < warnBusy!, "critical pressure must stay above active working set when telemetry is fresh")
         let hostile = GuestMemoryStats(totalKiB: UInt64.max, availableKiB: 0)
         let bounded = balloon.nextTarget(currentBytes: 2 * gib, pressure: .normal, guest: hostile, surplusDuration: 0)
         check(bounded == 8 * gib, "hostile UInt64.max guest mem_stats must clamp safely without overflow")

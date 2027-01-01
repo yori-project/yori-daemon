@@ -137,6 +137,7 @@ pub(crate) fn package_host_project(
     if git_layout == GitLayout::Directory {
         let isolated = IsolatedGitDir::prepare(source_dir, staging_dir, &stamp)?;
         reject_dirty_git_worktree(source_dir, host_folder, &isolated, &opts)?;
+        isolated.verify_unchanged(source_dir)?;
         let bundle = staging_dir.join(format!("{project_name}-{stamp}.bundle"));
         let mut cmd = Command::new("git");
         // Run strictly against the sanitized synthetic GIT_DIR so untrusted
@@ -151,6 +152,10 @@ pub(crate) fn package_host_project(
                 host_folder.display()
             )),
         })?;
+        if let Err(err) = isolated.verify_unchanged(source_dir) {
+            let _ = fs::remove_file(&bundle);
+            return Err(err);
+        }
         return Ok(PackagedProject { path: bundle, is_git: true, git_head_ref: Some(isolated.head_ref().to_string()) });
     }
 

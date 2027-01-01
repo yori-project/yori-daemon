@@ -97,16 +97,15 @@ struct MemoryBalloonPolicy {
         case .normal:
             return maxBytes
         case .warning:
-            let half = max(minBytes, maxBytes / 2)
             if let active = activeBytes {
                 let withHeadroom = saturatingAdd(active, 512 * 1024 * 1024)
-                return min(maxBytes, max(minBytes, min(half, withHeadroom)))
+                return min(maxBytes, max(minBytes, withHeadroom))
             }
-            return half
+            return max(minBytes, maxBytes / 2)
         case .critical:
             if let active = activeBytes {
                 let withHeadroom = saturatingAdd(active, 256 * 1024 * 1024)
-                return min(max(minBytes, maxBytes / 2), max(minBytes, withHeadroom))
+                return min(maxBytes, max(minBytes, withHeadroom))
             }
             return minBytes
         }

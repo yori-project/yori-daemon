@@ -389,7 +389,7 @@ async fn add_mount_validates_expected_generation() {
     );
     let ok =
         ask(&mut owner, Ask::AddMount { host_path: proj.0.display().to_string(), expected_generation: Some(1) }).await;
-    assert!(matches!(ok, ServerMsg::Sandbox { reply: Reply::State(s), .. } if s.config.mounts.len() == 1));
+    assert!(matches!(ok, ServerMsg::Sandbox { reply: Reply::State(ref s), .. } if s.config.mounts.len() == 1));
 
     // Once a Resetting intent is recorded for generation 1, mounting for generation 1 must be refused.
     std::fs::write(
@@ -407,4 +407,22 @@ async fn add_mount_validates_expected_generation() {
             "expected reset-in-progress error for expected_generation={expected:?}, got {during_reset:?}"
         );
     }
+    let mut save_add = match ok {
+        ServerMsg::Sandbox { reply: Reply::State(s), .. } => s.config,
+        other => panic!("expected state reply, got {other:?}"),
+    };
+    save_add
+        .mounts
+        .push(yori_proto::sandbox::Mount { host_path: proj2.0.display().to_string(), guest_name: "proj2".into() });
+    let save_err = ask(&mut owner, Ask::SaveConfig(save_add.clone())).await;
+    assert!(
+        matches!(save_err, ServerMsg::Error { ref message, .. } if message.contains("reset is in progress")),
+        "SaveConfig adding a mount during Resetting must be refused, got {save_err:?}"
+    );
+    save_add.mounts.clear();
+    let save_rm = ask(&mut owner, Ask::SaveConfig(save_add)).await;
+    assert!(
+        matches!(save_rm, ServerMsg::Sandbox { reply: Reply::State(ref s), .. } if s.config.mounts.is_empty()),
+        "SaveConfig removing mounts during Resetting must remain allowed, got {save_rm:?}"
+    );
 }

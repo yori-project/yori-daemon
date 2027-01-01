@@ -21,14 +21,8 @@ impl Daemon {
         let existing = self.sandbox.state.lock().unwrap().config.clone();
         let next = convert::sandbox_config(incoming, &existing)?;
         let (m, me, prev_mounts) = (mgr.clone(), self.me.clone(), existing.mounts);
-        let saved = tokio::task::spawn_blocking(move || -> Result<SandboxConfig> {
-            let mut next = next;
-            let d = ensure_unsealed_daemon(&me)?;
-            next.pin_mounts_against(&prev_mounts, m.paths())?;
-            d.sandbox.commit_disk_if_unsealed(|| m.save_config_scalars_only(&next).map_err(anyhow::Error::from))?;
-            Ok(next)
-        })
-        .await??;
+        let saved =
+            tokio::task::spawn_blocking(move || commit_saved_sandbox_config(&me, &m, next, prev_mounts)).await??;
         self.finish_saved_config(&mgr, saved).await;
         Ok(ServerMsg::Sandbox { id, reply: Reply::State(Box::new(self.sandbox_snapshot())) })
     }
@@ -239,6 +233,35 @@ fn ensure_unsealed_daemon(me: &Weak<Daemon>) -> Result<Arc<Daemon>> {
         return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
     }
     Ok(d)
+}
+
+fn commit_saved_sandbox_config(
+    me: &Weak<Daemon>,
+    mgr: &Arc<SandboxManager>,
+    mut next: SandboxConfig,
+    prev_mounts: Vec<yori_sandbox::MountSpec>,
+) -> Result<SandboxConfig> {
+    let d = ensure_unsealed_daemon(me)?;
+    let mounts_added = next.mounts.iter().any(|mnt| !prev_mounts.contains(mnt));
+    if mounts_added {
+        ensure_no_reset_in_progress(mgr)?;
+    }
+    next.pin_mounts_against(&prev_mounts, mgr.paths())?;
+    d.sandbox.commit_disk_if_unsealed(|| {
+        if mounts_added {
+            ensure_no_reset_in_progress(mgr)?;
+        }
+        mgr.save_config_scalars_only(&next).map_err(anyhow::Error::from)
+    })?;
+    Ok(next)
+}
+
+fn ensure_no_reset_in_progress(mgr: &SandboxManager) -> Result<()> {
+    let active = mgr.inspect_active_state()?;
+    if matches!(active.intent, Some(yori_sandbox::LifecycleIntent::Resetting { .. })) {
+        anyhow::bail!("sandbox reset is in progress; wait for reset to finish before mounting");
+    }
+    Ok(())
 }
 
 fn ensure_generation_for_mount(mgr: &SandboxManager, expected: Option<u64>) -> Result<()> {

@@ -5,10 +5,15 @@
 //! repository's `.git/config` (blocking `filter.*.clean`, `filter.*.process`,
 //! `core.fsmonitor`, `core.sshCommand`, `diff.*.textconv`, and `include.*`).
 
+#[cfg(unix)]
+use crate::clone_fs::{
+    DevIno, ensure_entry_absent, file_dev_ino, open_dir_nofollow, open_optional_dir_nofollow,
+    optional_entry_is_regular, path_dev_ino_nofollow, read_regular_nofollow,
+};
+#[cfg(unix)]
 use crate::clone_pack::fd_real_path;
 use crate::provider::SandboxError;
 use std::fs::{self, File};
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -40,11 +45,24 @@ enum GitObjectFormat {
 }
 
 /// Temporary synthetic `GIT_DIR` pointing at verified non-symlink repo data
-/// with a sanitized config; automatically removed on drop.
+/// with a sanitized config; keeps the verified `.git` directory descriptor open
+/// across packaging and is automatically removed on drop.
 pub(crate) struct IsolatedGitDir {
     dir: PathBuf,
     status_probe: PathBuf,
     head_ref: String,
+    #[cfg(unix)]
+    pinned: PinnedGitIdentity,
+}
+
+#[cfg(unix)]
+struct PinnedGitIdentity {
+    git_fd: File,
+    real_source: PathBuf,
+    real_git: PathBuf,
+    git_dev_ino: DevIno,
+    objects_dev_ino: DevIno,
+    refs_dev_ino: DevIno,
 }
 
 impl IsolatedGitDir {
@@ -60,14 +78,35 @@ impl IsolatedGitDir {
         &self.head_ref
     }
 
+    /// Re-verify that neither the pinned worktree nor its `.git/{objects,refs}`
+    /// directories were renamed or swapped while packaging ran.
+    #[cfg(unix)]
+    pub(crate) fn verify_unchanged(&self, source_dir: &File) -> Result<(), SandboxError> {
+        if fd_real_path(source_dir)? != self.pinned.real_source
+            || fd_real_path(&self.pinned.git_fd)? != self.pinned.real_git
+        {
+            return Err(SandboxError::Config("repository moved or changed during cloning; refusing archive".into()));
+        }
+        let reopened_git = open_dir_nofollow(source_dir, c".git", ".git")?;
+        if file_dev_ino(&reopened_git)? != self.pinned.git_dev_ino {
+            return Err(SandboxError::Config("repository .git was replaced during cloning; refusing archive".into()));
+        }
+        verify_pinned_subdir(&reopened_git, &self.pinned.real_git, c"objects", "objects", self.pinned.objects_dev_ino)?;
+        verify_pinned_subdir(&reopened_git, &self.pinned.real_git, c"refs", "refs", self.pinned.refs_dev_ino)
+    }
+
+    #[cfg(not(unix))]
+    pub(crate) fn verify_unchanged(&self, _source_dir: &File) -> Result<(), SandboxError> {
+        Ok(())
+    }
+
     #[cfg(unix)]
     pub(crate) fn prepare(source_dir: &File, staging_dir: &Path, stamp: &str) -> Result<Self, SandboxError> {
-        let (git_fd, real_git, format, head_bytes) = validate_source_git_dir(source_dir)?;
+        let (pinned, format, head_bytes) = validate_source_git_dir(source_dir)?;
         let dir = create_private_git_dir(staging_dir, stamp)?;
         let status_probe = staging_dir.join(format!(".git-status-{stamp}"));
-        let guard = Self { dir, status_probe, head_ref: parse_head_branch_ref(&head_bytes) };
-        populate_synthetic_git_dir(&guard.dir, &git_fd, &real_git, format, &head_bytes)?;
-        Ok(guard)
+        populate_synthetic_git_dir(&dir, &pinned.git_fd, &pinned.real_git, format, &head_bytes)?;
+        Ok(Self { dir, status_probe, head_ref: parse_head_branch_ref(&head_bytes), pinned })
     }
 
     #[cfg(not(unix))]
@@ -78,22 +117,45 @@ impl IsolatedGitDir {
 }
 
 #[cfg(unix)]
-fn validate_source_git_dir(source_dir: &File) -> Result<(File, PathBuf, GitObjectFormat, Vec<u8>), SandboxError> {
+fn verify_pinned_subdir(
+    reopened_git: &File,
+    real_git: &Path,
+    cname: &std::ffi::CStr,
+    name: &str,
+    expected: DevIno,
+) -> Result<(), SandboxError> {
+    let sub = open_dir_nofollow(reopened_git, cname, name)?;
+    let by_path = path_dev_ino_nofollow(&real_git.join(name))?;
+    if file_dev_ino(&sub)? != expected || by_path != expected {
+        return Err(SandboxError::Config(format!("repository .git/{name} changed during cloning; refusing archive")));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn validate_source_git_dir(source_dir: &File) -> Result<(PinnedGitIdentity, GitObjectFormat, Vec<u8>), SandboxError> {
     ensure_entry_absent(
         source_dir,
         c".gitmodules",
         "cloning a Git repository with submodules into sandbox is not supported; mount the folder instead",
     )?;
     let git_fd = open_dir_nofollow(source_dir, c".git", ".git")?;
-    let real_source = fd_real_path(source_dir)?;
-    let real_git = fd_real_path(&git_fd)?;
+    let (real_source, real_git) = (fd_real_path(source_dir)?, fd_real_path(&git_fd)?);
     if real_git != real_source.join(".git") {
         return Err(SandboxError::Config("repository .git changed during validation; refusing to clone".into()));
     }
-    let format = parse_safe_git_format(&read_regular_nofollow(&git_fd, c"config", MAX_CONFIG_BYTES, ".git/config")?)?;
-    let head_bytes = read_regular_nofollow(&git_fd, c"HEAD", MAX_HEAD_BYTES, ".git/HEAD")?;
-    verify_git_dirs(&git_fd)?;
-    Ok((git_fd, real_git, format, head_bytes))
+    let (format, head_bytes) = read_git_format_and_head(&git_fd)?;
+    let (objects_dev_ino, refs_dev_ino) = verify_git_dirs(&git_fd)?;
+    let git_dev_ino = file_dev_ino(&git_fd)?;
+    let pinned = PinnedGitIdentity { git_fd, real_source, real_git, git_dev_ino, objects_dev_ino, refs_dev_ino };
+    Ok((pinned, format, head_bytes))
+}
+
+#[cfg(unix)]
+fn read_git_format_and_head(git_fd: &File) -> Result<(GitObjectFormat, Vec<u8>), SandboxError> {
+    let format = parse_safe_git_format(&read_regular_nofollow(git_fd, c"config", MAX_CONFIG_BYTES, ".git/config")?)?;
+    let head_bytes = read_regular_nofollow(git_fd, c"HEAD", MAX_HEAD_BYTES, ".git/HEAD")?;
+    Ok((format, head_bytes))
 }
 
 impl Drop for IsolatedGitDir {
@@ -138,7 +200,7 @@ fn populate_synthetic_git_dir(
         std::os::unix::fs::symlink(real_git.join(dir_name), dst.join(dir_name))
             .map_err(|e| SandboxError::Io(format!("link isolated git {dir_name}: {e}")))?;
     }
-    for (cname, name) in [(c"packed-refs", "packed-refs"), (c"index", "index"), (c"shallow", "shallow")] {
+    for (cname, name) in [(c"packed-refs", "packed-refs"), (c"index", "index")] {
         if optional_entry_is_regular(git_fd, cname, name)? {
             std::os::unix::fs::symlink(real_git.join(name), dst.join(name))
                 .map_err(|e| SandboxError::Io(format!("link isolated git {name}: {e}")))?;
@@ -162,14 +224,19 @@ fn copy_optional_exclude(dst: &Path, git_fd: &File) -> Result<(), SandboxError> 
 }
 
 #[cfg(unix)]
-fn verify_git_dirs(git_fd: &File) -> Result<(), SandboxError> {
+fn verify_git_dirs(git_fd: &File) -> Result<(DevIno, DevIno), SandboxError> {
     ensure_entry_absent(
         git_fd,
         c"modules",
         "cloning a Git repository with submodules into sandbox is not supported; mount the folder instead",
     )?;
+    ensure_entry_absent(
+        git_fd,
+        c"shallow",
+        "cloning a shallow Git repository into sandbox is not supported; run `git fetch --unshallow` first or mount the folder instead",
+    )?;
     let objects_fd = open_dir_nofollow(git_fd, c"objects", ".git/objects")?;
-    let _refs_fd = open_dir_nofollow(git_fd, c"refs", ".git/refs")?;
+    let refs_fd = open_dir_nofollow(git_fd, c"refs", ".git/refs")?;
     if let Some(info_fd) = open_optional_dir_nofollow(&objects_fd, c"info", ".git/objects/info")? {
         ensure_entry_absent(
             &info_fd,
@@ -177,41 +244,7 @@ fn verify_git_dirs(git_fd: &File) -> Result<(), SandboxError> {
             "cloning a Git repository with object alternates into sandbox is not supported; mount the folder instead",
         )?;
     }
-    Ok(())
-}
-
-#[cfg(unix)]
-fn ensure_entry_absent(parent: &File, name: &std::ffi::CStr, message: &str) -> Result<(), SandboxError> {
-    use std::os::unix::io::AsRawFd;
-    let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
-    // SAFETY: `parent` is a valid directory fd and `name` is NUL-terminated.
-    let rc = unsafe { libc::fstatat(parent.as_raw_fd(), name.as_ptr(), st.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW) };
-    if rc == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ENOENT) {
-        return Err(SandboxError::Config(message.into()));
-    }
-    Ok(())
-}
-
-#[cfg(unix)]
-fn open_optional_dir_nofollow(parent: &File, name: &std::ffi::CStr, label: &str) -> Result<Option<File>, SandboxError> {
-    use std::os::unix::io::{AsRawFd, FromRawFd};
-    // SAFETY: `parent` is a valid directory fd and `name` is NUL-terminated.
-    let fd = unsafe {
-        libc::openat(
-            parent.as_raw_fd(),
-            name.as_ptr(),
-            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-        )
-    };
-    if fd < 0 {
-        let err = std::io::Error::last_os_error();
-        if err.raw_os_error() == Some(libc::ENOENT) {
-            return Ok(None);
-        }
-        return Err(SandboxError::Config(format!("invalid or unsupported {label}: {err}")));
-    }
-    // SAFETY: `fd` is a newly opened owned file descriptor.
-    Ok(Some(unsafe { File::from_raw_fd(fd) }))
+    Ok((file_dev_ino(&objects_fd)?, file_dev_ino(&refs_fd)?))
 }
 
 #[cfg(unix)]
@@ -222,81 +255,6 @@ fn create_private_git_dir(staging_dir: &Path, stamp: &str) -> Result<PathBuf, Sa
     builder.mode(0o700);
     builder.create(&dir).map_err(|e| SandboxError::Io(format!("create isolated git dir {}: {e}", dir.display())))?;
     Ok(dir)
-}
-
-#[cfg(unix)]
-fn open_dir_nofollow(parent: &File, name: &std::ffi::CStr, label: &str) -> Result<File, SandboxError> {
-    use std::os::unix::io::{AsRawFd, FromRawFd};
-    // SAFETY: `parent` is a valid directory fd and `name` is NUL-terminated.
-    let fd = unsafe {
-        libc::openat(
-            parent.as_raw_fd(),
-            name.as_ptr(),
-            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-        )
-    };
-    if fd < 0 {
-        return Err(SandboxError::Config(format!(
-            "invalid or unsupported {label}: {}",
-            std::io::Error::last_os_error()
-        )));
-    }
-    // SAFETY: `fd` is a newly opened owned file descriptor.
-    Ok(unsafe { File::from_raw_fd(fd) })
-}
-
-#[cfg(unix)]
-fn read_regular_nofollow(
-    parent: &File,
-    name: &std::ffi::CStr,
-    limit: usize,
-    label: &str,
-) -> Result<Vec<u8>, SandboxError> {
-    use std::os::unix::io::{AsRawFd, FromRawFd};
-    // Open non-blocking so a hostile FIFO at `.git/config` or `.git/HEAD`
-    // cannot stall the daemon worker before the `S_IFREG` check below.
-    // SAFETY: `parent` is a valid directory fd and `name` is NUL-terminated.
-    let fd = unsafe {
-        libc::openat(
-            parent.as_raw_fd(),
-            name.as_ptr(),
-            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
-        )
-    };
-    if fd < 0 {
-        return Err(SandboxError::Config(format!("open {label}: {}", std::io::Error::last_os_error())));
-    }
-    // SAFETY: `fd` is a newly opened owned file descriptor.
-    let file = unsafe { File::from_raw_fd(fd) };
-    let meta = file.metadata().map_err(|e| SandboxError::Io(format!("stat {label}: {e}")))?;
-    if !meta.is_file() {
-        return Err(SandboxError::Config(format!("{label} must be a regular file")));
-    }
-    let mut out = Vec::new();
-    file.take((limit + 1) as u64).read_to_end(&mut out).map_err(|e| SandboxError::Io(format!("read {label}: {e}")))?;
-    if out.len() > limit {
-        return Err(SandboxError::Config(format!("{label} exceeds maximum supported size")));
-    }
-    Ok(out)
-}
-
-#[cfg(unix)]
-fn optional_entry_is_regular(parent: &File, name: &std::ffi::CStr, label: &str) -> Result<bool, SandboxError> {
-    use std::os::unix::io::AsRawFd;
-    let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
-    // SAFETY: `parent` is a valid directory fd and `name` is NUL-terminated.
-    if unsafe { libc::fstatat(parent.as_raw_fd(), name.as_ptr(), st.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW) } != 0 {
-        let err = std::io::Error::last_os_error();
-        if err.raw_os_error() == Some(libc::ENOENT) {
-            return Ok(false);
-        }
-        return Err(SandboxError::Io(format!("stat {label}: {err}")));
-    }
-    // SAFETY: `fstatat` succeeded.
-    if (unsafe { st.assume_init() }.st_mode & libc::S_IFMT) != libc::S_IFREG {
-        return Err(SandboxError::Config(format!("unsupported non-regular git metadata entry '{label}'")));
-    }
-    Ok(true)
 }
 
 fn parse_head_branch_ref(head_bytes: &[u8]) -> String {

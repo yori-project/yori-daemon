@@ -259,6 +259,7 @@ impl Daemon {
         self.store(|t| {
             for key in keys {
                 check_no_conflicting_host_grant(t, key)?;
+                check_no_mixed_legacy_sandbox_entry(t, key, self.sandbox_tracks_legacy_key(key))?;
             }
             Ok(())
         })?
@@ -267,8 +268,10 @@ impl Daemon {
     pub(super) async fn forget_sandbox_machine(&self, key: PublicKey, allow_legacy_loopback: bool) -> Result<()> {
         let _one = self.trust.changing.lock().await;
         self.ensure_sandbox_unsealed()?;
+        let legacy_tracked = self.sandbox_tracks_legacy_key(&key);
         let removable = self.store(|t| -> Result<bool> {
             check_no_conflicting_host_grant(t, &key)?;
+            check_no_mixed_legacy_sandbox_entry(t, &key, legacy_tracked)?;
             Ok(t.machine(&key)
                 .is_some_and(|m| m.is_sandbox || (allow_legacy_loopback && is_loopback_only(&m.addresses))))
         })??;
@@ -340,8 +343,20 @@ impl Daemon {
 fn check_no_conflicting_host_grant(t: &yori_net::Trust, key: &PublicKey) -> Result<()> {
     if t.device(key).is_some() || t.member(key).is_some() {
         let hex = key.fingerprint().hex();
+        bail!("sandbox key {hex} still has a host grant; remove it first with `yori trust rm {hex}` before resetting");
+    }
+    Ok(())
+}
+
+fn check_no_mixed_legacy_sandbox_entry(t: &yori_net::Trust, key: &PublicKey, legacy_tracked: bool) -> Result<()> {
+    let Some(m) = t.machine(key) else { return Ok(()) };
+    if !m.is_sandbox
+        && !is_loopback_only(&m.addresses)
+        && (legacy_tracked || m.addresses.iter().any(|a| a.starts_with("127.0.0.1:")))
+    {
+        let hex = key.fingerprint().hex();
         bail!(
-            "sandbox key {hex} still has a host device or session-member grant; remove it first with `yori trust rm {hex}` before resetting"
+            "legacy sandbox key {hex} has non-loopback routes; remove it with `yori trust rm {hex}` before resetting"
         );
     }
     Ok(())
@@ -350,11 +365,9 @@ fn check_no_conflicting_host_grant(t: &yori_net::Trust, key: &PublicKey) -> Resu
 fn machine_key_allowed(is_sandbox: bool, addresses: &[String], matches_expected: bool, allow_legacy: bool) -> bool {
     matches_expected && (is_sandbox || (allow_legacy && is_loopback_only(addresses)))
 }
-
 pub(super) fn is_loopback_only(addresses: &[String]) -> bool {
     !addresses.is_empty() && addresses.iter().all(|a| a.starts_with("127.0.0.1:"))
 }
-
 pub(super) fn persisted_key(active: &ActiveState, paths: &SandboxPaths) -> Result<Option<PublicKey>> {
     match active.load_identity(paths) {
         IdentityLoad::Missing => Ok(None),
@@ -362,7 +375,6 @@ pub(super) fn persisted_key(active: &ActiveState, paths: &SandboxPaths) -> Resul
         IdentityLoad::Corrupt(why) => bail!("corrupt sandbox identity ({why}); use Reset disk"),
     }
 }
-
 pub(super) fn check_existing_disk_identity(active: &ActiveState, paths: &SandboxPaths) -> Result<()> {
     let Some(dir) = active.active_dir(paths) else { return Ok(()) };
     if !SandboxPaths::disk_image_in(&dir).is_file() {
@@ -371,20 +383,18 @@ pub(super) fn check_existing_disk_identity(active: &ActiveState, paths: &Sandbox
         }
         return Ok(());
     }
-    let fresh_first_boot = active.enrolled_public_key.is_none()
+    let fresh = active.enrolled_public_key.is_none()
         && matches!(
             active.intent,
             Some(LifecycleIntent::Starting { generation, fresh_generation: true })
             if active.active_generation == Some(generation)
         );
-    if fresh_first_boot {
+    if fresh {
         return Ok(());
     }
     match active.load_identity(paths) {
         IdentityLoad::Valid(_) => Ok(()),
-        IdentityLoad::Missing => {
-            bail!("sandbox disk exists without a verified identity.json; use Reset disk to recreate safely")
-        }
+        IdentityLoad::Missing => bail!("sandbox disk exists without identity.json; use Reset disk to recreate safely"),
         IdentityLoad::Corrupt(why) => bail!("corrupt sandbox identity ({why}); use Reset disk"),
     }
 }

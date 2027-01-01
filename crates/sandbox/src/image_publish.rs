@@ -259,7 +259,17 @@ fn is_allowed_image_entry(name: &std::ffi::OsStr, allow_staging_marker: bool) ->
 /// image target while holding the image-cache lock.
 pub(crate) fn recover_interrupted_image_publish(image_dir: &Path, _lock: &ImageCacheLock) {
     restore_interrupted_backup(image_dir);
+    remove_leftover_staging_marker(image_dir);
     cleanup_abandoned_staging_dirs(image_dir, None);
+}
+
+fn remove_leftover_staging_marker(image_dir: &Path) {
+    let marker = image_dir.join(STAGING_OWNER_MARKER);
+    let Ok(meta) = fs::symlink_metadata(&marker) else { return };
+    if meta.is_file() && fs::read_to_string(&marker).is_ok_and(|s| s == expected_staging_owner(image_dir)) {
+        let _ = fs::remove_file(&marker);
+        let _ = crate::config::sync_dir(image_dir);
+    }
 }
 
 fn restore_interrupted_backup(image_dir: &Path) {
@@ -320,7 +330,6 @@ pub(crate) fn publish_staging_dir(
     _lock: &ImageCacheLock,
 ) -> Result<BaseImageLayout, SandboxError> {
     restore_interrupted_backup(image_dir);
-    let _ = fs::remove_file(staging.join(STAGING_OWNER_MARKER));
     let backup = image_backup_path(image_dir);
     let had_existing = move_existing_image_to_backup(image_dir, &backup)?;
     if let Err(e) = fs::rename(staging, image_dir) {
@@ -328,6 +337,7 @@ pub(crate) fn publish_staging_dir(
         return Err(SandboxError::Io(format!("publish sandbox image: {e}")));
     }
     sync_parent_dir(image_dir)?;
+    remove_leftover_staging_marker(image_dir);
     match inspect_base_image(image_dir) {
         ImageStatus::Ready(layout) => {
             if had_existing && ensure_safe_image_target(&backup).is_ok() {
