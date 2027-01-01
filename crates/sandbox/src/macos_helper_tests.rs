@@ -659,6 +659,29 @@ fn rollback_legacy_cache_isolation_and_launch_output_preflight_enforce_safety() 
     let _ = fs::remove_dir_all(&root);
 }
 
+fn sample_running_reply(key: String) -> crate::protocol::ControlResponse {
+    crate::protocol::ControlResponse {
+        ok: true,
+        phase: "running".into(),
+        error: None,
+        udp_port: Some(41000),
+        pubkey: Some(key),
+        fingerprint: None,
+        config_hash: Some("stale-hash".into()),
+        protocol_version: Some(2),
+        guest_protocol: Some(2),
+        generation: Some(1),
+        pid: Some(4242),
+        guest_path: None,
+        method: None,
+        effective_mounts: Some(vec![]),
+        network: Some(crate::NetworkMode::Offline),
+        effective_cpus: Some(4),
+        effective_memory_mib: Some(4096),
+        target_memory_mib: Some(2048),
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn missing_enrolled_disk_surfaces_recovery_with_live_policy_and_blocks_clones() {
@@ -685,27 +708,7 @@ fn missing_enrolled_disk_surfaces_recovery_with_live_policy_and_blocks_clones() 
             .expect("missing enrolled disk must trigger RecoveryRequired");
     assert_eq!(st.phase, crate::SandboxPhase::RecoveryRequired);
     assert!(st.endpoint.is_none());
-    let live_reply = crate::protocol::ControlResponse {
-        ok: true,
-        phase: "running".into(),
-        error: None,
-        udp_port: Some(41000),
-        pubkey: Some(key.clone()),
-        fingerprint: None,
-        config_hash: Some("stale-hash".into()),
-        protocol_version: Some(2),
-        guest_protocol: Some(2),
-        generation: Some(1),
-        pid: Some(4242),
-        guest_path: None,
-        method: None,
-        effective_mounts: Some(vec![]),
-        network: Some(crate::NetworkMode::Offline),
-        effective_cpus: Some(4),
-        effective_memory_mib: Some(4096),
-        target_memory_mib: Some(2048),
-    };
-    crate::macos_runtime::apply_live_policy_from_reply(&paths, &state, &live_reply, &mut st);
+    crate::macos_runtime::apply_live_policy_from_reply(&paths, &state, &sample_running_reply(key.clone()), &mut st);
     assert_eq!(st.phase, crate::SandboxPhase::RecoveryRequired);
     assert_eq!(st.live_policy.as_ref().and_then(|p| p.effective_cpus), Some(4));
     assert!(st.restart_needed);
