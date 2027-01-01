@@ -312,3 +312,63 @@ fn lock_and_sweep_clone_staging_reclaims_owned_artifacts_and_preserves_unrelated
     assert!(!staging.join(".yori-clone-42-0.tar.gz").exists());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn git_packaging_rejects_assume_unchanged_and_skip_worktree_without_mutating_index() {
+    let root = std::env::temp_dir().join(format!("yori-sb-clone-hidden-idx-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let (repo, staging) = (root.join("repo"), root.join("staging"));
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&staging).unwrap();
+    for args in [&["init", "-q"][..], &["config", "user.email", "t@e"], &["config", "user.name", "T"]] {
+        assert!(Command::new("git").args(args).current_dir(&repo).status().unwrap().success());
+    }
+    fs::write(repo.join("a.txt"), "orig-a\n").unwrap();
+    fs::write(repo.join("b.txt"), "orig-b\n").unwrap();
+    assert!(Command::new("git").args(["add", "."]).current_dir(&repo).status().unwrap().success());
+    assert!(Command::new("git").args(["commit", "-q", "-m", "init"]).current_dir(&repo).status().unwrap().success());
+
+    // 1. assume-unchanged hides a dirty file from `git status` — packaging must reject it and leave the flag intact.
+    assert!(
+        Command::new("git")
+            .args(["update-index", "--assume-unchanged", "a.txt"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::write(repo.join("a.txt"), "dirty-hidden\n").unwrap();
+    let canonical = fs::canonicalize(&repo).unwrap();
+    let dir_fd = open_verified_source_dir(&canonical).unwrap();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let err = package_host_project(&dir_fd, &canonical, &staging, "repo", Duration::from_secs(30), &cancel)
+        .expect_err("assume-unchanged file must block Git bundle packaging");
+    assert!(err.to_string().contains("assume-unchanged"), "unexpected error: {err}");
+    let ls_out = Command::new("git").args(["ls-files", "-v"]).current_dir(&repo).output().unwrap();
+    assert!(String::from_utf8_lossy(&ls_out.stdout).contains("h a.txt"), "must not mutate user index");
+
+    // 2. Restore a.txt and mark b.txt skip-worktree — packaging must reject it too.
+    assert!(
+        Command::new("git")
+            .args(["update-index", "--no-assume-unchanged", "a.txt"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::write(repo.join("a.txt"), "orig-a\n").unwrap();
+    assert!(
+        Command::new("git")
+            .args(["update-index", "--skip-worktree", "b.txt"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let err = package_host_project(&dir_fd, &canonical, &staging, "repo", Duration::from_secs(30), &cancel)
+        .expect_err("skip-worktree file must block Git bundle packaging");
+    assert!(err.to_string().contains("skip-worktree"), "unexpected error: {err}");
+    let ls_out = Command::new("git").args(["ls-files", "-v"]).current_dir(&repo).output().unwrap();
+    assert!(String::from_utf8_lossy(&ls_out.stdout).contains("S b.txt"), "must not mutate user index");
+    let _ = fs::remove_dir_all(&root);
+}

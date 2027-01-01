@@ -24,10 +24,15 @@ pub(super) fn synthetic_recovery_reset_state(mgr: &SandboxManager) -> Result<Act
     let gens = yori_sandbox::instance::try_find_existing_generations(&mgr.paths().instance_root())?;
     let max_gen = gens.last().copied().unwrap_or(0);
     let legacy_config_pending = yori_sandbox::instance::has_pending_legacy_config(mgr.paths()).unwrap_or(true);
+    let sweep_identities = collect_verified_sweep_identities(mgr, &gens)?;
     if let Some(legacy_dir) = yori_sandbox::instance::detect_legacy_instance_with_lock(mgr.paths())? {
         let legacy_key = yori_sandbox::instance::discover_legacy_identity_key(mgr.paths()).map(|k| k.to_string());
-        let extra_public_keys: Vec<String> =
-            mgr.orphaned_generation_keys().into_iter().filter(|k| legacy_key.as_deref() != Some(k.as_str())).collect();
+        let extra_public_keys: Vec<String> = sweep_identities
+            .iter()
+            .map(|(_, k)| k)
+            .filter(|k| legacy_key.as_deref() != Some(k.as_str()))
+            .cloned()
+            .collect();
         return Ok(ActiveState {
             next_generation: max_gen.max(1).saturating_add(1),
             active_generation: Some(1),
@@ -38,15 +43,21 @@ pub(super) fn synthetic_recovery_reset_state(mgr: &SandboxManager) -> Result<Act
                 public_key: legacy_key,
                 extra_public_keys,
                 sweep_generations: gens,
+                sweep_identities,
                 orphan_only: false,
             }),
             enrolled_public_key: None,
             ..ActiveState::default()
         });
     }
-    let primary_key = gens.last().copied().and_then(|g| mgr.generation_public_key(g));
-    let extra_public_keys: Vec<String> =
-        mgr.orphaned_generation_keys().into_iter().filter(|k| primary_key.as_deref() != Some(k.as_str())).collect();
+    let primary_key =
+        gens.last().copied().and_then(|g| sweep_identities.iter().find(|(id, _)| *id == g).map(|(_, k)| k.clone()));
+    let extra_public_keys: Vec<String> = sweep_identities
+        .iter()
+        .map(|(_, k)| k)
+        .filter(|k| primary_key.as_deref() != Some(k.as_str()))
+        .cloned()
+        .collect();
     Ok(ActiveState {
         next_generation: max_gen.saturating_add(1).max(1),
         active_generation: None,
@@ -56,6 +67,7 @@ pub(super) fn synthetic_recovery_reset_state(mgr: &SandboxManager) -> Result<Act
             public_key: primary_key,
             extra_public_keys,
             sweep_generations: gens,
+            sweep_identities,
             orphan_only: true,
         }),
         enrolled_public_key: None,
@@ -63,9 +75,25 @@ pub(super) fn synthetic_recovery_reset_state(mgr: &SandboxManager) -> Result<Act
     })
 }
 
+fn collect_verified_sweep_identities(mgr: &SandboxManager, gens: &[u64]) -> Result<Vec<(u64, String)>> {
+    let mut out = Vec::new();
+    for &g in gens {
+        match mgr.load_generation_identity(g) {
+            yori_sandbox::IdentityLoad::Valid(id) => {
+                out.push((g, id.public_key));
+            }
+            yori_sandbox::IdentityLoad::Corrupt(why) if why.contains("declares generation") => {
+                bail!("{why}; inspect active.json before resetting");
+            }
+            yori_sandbox::IdentityLoad::Missing | yori_sandbox::IdentityLoad::Corrupt(_) => {}
+        }
+    }
+    Ok(out)
+}
+
 pub(super) struct PlannedReset {
     pub generation: Option<u64>,
-    pub is_legacy: bool,
+    pub legacy_key: Option<yori_net::PublicKey>,
     pub keys: Vec<yori_net::PublicKey>,
     pub state_to_commit: Option<ActiveState>,
     pub sweep_unidentified_sandbox_machines: bool,
@@ -99,18 +127,22 @@ pub(super) fn plan_reset_intent(mgr: &SandboxManager, scope: ActionScope) -> Res
     let is_legacy = active.legacy_dir.is_some();
     let active_native_gen = (!is_legacy).then_some(generation).flatten();
     let primary_str = resolve_primary_reset_key(&active, mgr.paths())?;
+    let legacy_key =
+        is_legacy.then_some(primary_str.as_deref()).flatten().and_then(|k| yori_sandbox::parse_public_key(k).ok());
     let (extra_public_keys, sweep_generations) =
         resolve_reset_sweep(mgr, &active, scope.all_generations, is_orphan_sweep, primary_str.as_deref())?;
+    let sweep_identities = collect_verified_sweep_identities(mgr, &sweep_generations)?;
     let (preserved_keys, preserved_has_unidentified) =
         preserved_generations_scope(mgr, active_native_gen, &sweep_generations)?;
     let unidentified = (generation.is_some() && primary_str.is_none())
-        || sweep_generations.iter().any(|&g| mgr.generation_public_key(g).is_none());
+        || sweep_generations.iter().any(|&g| !sweep_identities.iter().any(|(id, _)| *id == g));
     let state_to_commit = generation.or_else(|| sweep_generations.last().copied()).map(|gen_id| {
         active.intent = Some(LifecycleIntent::Resetting {
             generation: gen_id,
             public_key: primary_str.clone(),
             extra_public_keys: extra_public_keys.clone(),
             sweep_generations,
+            sweep_identities,
             orphan_only: generation.is_none(),
         });
         active
@@ -118,7 +150,7 @@ pub(super) fn plan_reset_intent(mgr: &SandboxManager, scope: ActionScope) -> Res
     let keys = dedup_parsed_keys(primary_str.into_iter().chain(extra_public_keys));
     Ok(PlannedReset {
         generation,
-        is_legacy,
+        legacy_key,
         keys,
         state_to_commit,
         sweep_unidentified_sandbox_machines: unidentified,
@@ -163,10 +195,16 @@ fn plan_missing_metadata_reset(mgr: &SandboxManager, scope: ActionScope) -> Resu
     let (keys, unidentified) = missing_metadata_reset_keys(mgr, &synthetic);
     let generation = synthetic.active_generation;
     let is_legacy = synthetic.legacy_dir.is_some();
+    let legacy_key = is_legacy
+        .then(|| match &synthetic.intent {
+            Some(LifecycleIntent::Resetting { public_key: Some(k), .. }) => yori_sandbox::parse_public_key(k).ok(),
+            _ => None,
+        })
+        .flatten();
     let state_to_commit = synthetic.intent.is_some().then_some(synthetic);
     Ok(PlannedReset {
         generation,
-        is_legacy,
+        legacy_key,
         keys,
         state_to_commit,
         sweep_unidentified_sandbox_machines: unidentified,
@@ -260,7 +298,7 @@ impl Daemon {
         let stop_mgr = mgr.clone();
         tokio::task::spawn_blocking(move || stop_mgr.stop()).await??;
         for key in plan.keys {
-            self.forget_sandbox_machine(key, plan.is_legacy).await?;
+            self.forget_sandbox_machine(key, plan.legacy_key == Some(key)).await?;
         }
         let save_err = self.patch_sandbox_enabled(&mgr, false).await.err();
         let outcome = reset_completed_outcome(op_id, save_err.as_ref());

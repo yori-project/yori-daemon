@@ -88,7 +88,7 @@ impl SandboxManager {
     fn wipe_orphaned_generations(&self, completed: Option<OperationOutcome>) -> Result<SandboxStatus, SandboxError> {
         let gens = instance::try_find_existing_generations(&self.paths.instance_root())?;
         let legacy_dir = crate::migration::detect_legacy_instance_with_lock(&self.paths)?;
-        let mut recovery = self.build_orphan_recovery_state(&gens, legacy_dir.clone());
+        let mut recovery = self.build_orphan_recovery_state(&gens, legacy_dir.clone())?;
         recovery.save(&self.paths.active_state_file())?;
         if let Some(dir) = &legacy_dir {
             macos_runtime::remove_generation_files(dir, true)?;
@@ -102,17 +102,34 @@ impl SandboxManager {
         Ok(self.status())
     }
 
-    fn build_orphan_recovery_state(&self, gens: &[u64], legacy_dir: Option<std::path::PathBuf>) -> ActiveState {
+    fn build_orphan_recovery_state(
+        &self,
+        gens: &[u64],
+        legacy_dir: Option<std::path::PathBuf>,
+    ) -> Result<ActiveState, SandboxError> {
         let max_gen = gens.last().copied();
         let legacy_config_pending = crate::migration::has_pending_legacy_config(&self.paths).unwrap_or(true);
+        let mut sweep_identities = Vec::new();
+        for &g in gens {
+            match self.load_generation_identity(g) {
+                crate::IdentityLoad::Valid(id) => {
+                    sweep_identities.push((g, id.public_key));
+                }
+                crate::IdentityLoad::Corrupt(why) if why.contains("declares generation") => {
+                    return Err(SandboxError::RecoveryRequired(why));
+                }
+                crate::IdentityLoad::Missing | crate::IdentityLoad::Corrupt(_) => {}
+            }
+        }
         if let Some(dir) = legacy_dir {
             let legacy_key = crate::migration::discover_legacy_identity_key(&self.paths).map(|k| k.to_string());
-            let extra_public_keys = self
-                .orphaned_generation_keys()
-                .into_iter()
+            let extra_public_keys = sweep_identities
+                .iter()
+                .map(|(_, k)| k)
                 .filter(|k| legacy_key.as_deref() != Some(k.as_str()))
+                .cloned()
                 .collect();
-            return ActiveState {
+            return Ok(ActiveState {
                 next_generation: max_gen.unwrap_or(0).max(1).saturating_add(1),
                 active_generation: Some(1),
                 legacy_dir: Some(dir),
@@ -122,18 +139,21 @@ impl SandboxManager {
                     public_key: legacy_key,
                     extra_public_keys,
                     sweep_generations: gens.to_vec(),
+                    sweep_identities,
                     orphan_only: false,
                 }),
                 ..ActiveState::default()
-            };
+            });
         }
-        let primary_key = max_gen.and_then(|g| self.generation_public_key(g));
-        let extra_public_keys = self
-            .orphaned_generation_keys()
-            .into_iter()
+        let primary_key =
+            max_gen.and_then(|g| sweep_identities.iter().find(|(id, _)| *id == g).map(|(_, k)| k.clone()));
+        let extra_public_keys = sweep_identities
+            .iter()
+            .map(|(_, k)| k)
             .filter(|k| primary_key.as_deref() != Some(k.as_str()))
+            .cloned()
             .collect();
-        ActiveState {
+        Ok(ActiveState {
             next_generation: max_gen.unwrap_or(0).saturating_add(1).max(1),
             active_generation: None,
             legacy_config_pending,
@@ -142,10 +162,11 @@ impl SandboxManager {
                 public_key: primary_key,
                 extra_public_keys,
                 sweep_generations: gens.to_vec(),
+                sweep_identities,
                 orphan_only: true,
             }),
             ..ActiveState::default()
-        }
+        })
     }
 }
 

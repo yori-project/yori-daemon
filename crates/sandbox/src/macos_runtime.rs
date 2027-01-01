@@ -315,6 +315,7 @@ pub(crate) fn reset_state_in(
             public_key: old_key,
             extra_public_keys: Vec::new(),
             sweep_generations: Vec::new(),
+            sweep_identities: Default::default(),
             orphan_only: false,
         });
         state.save(&paths.active_state_file())?;

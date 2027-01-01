@@ -50,6 +50,7 @@ async fn startup_recovery_refuses_reset_replay_when_identity_disagrees_with_inte
             public_key: Some(key_a.to_string()),
             extra_public_keys: Vec::new(),
             sweep_generations: Vec::new(),
+            sweep_identities: Default::default(),
             orphan_only: false,
         }),
         ..Default::default()
@@ -86,6 +87,7 @@ fn reset_recovery_validator_rejects_enrolled_and_sweep_identity_mismatches() {
             public_key: Some(key_a.to_string()),
             extra_public_keys: Vec::new(),
             sweep_generations: Vec::new(),
+            sweep_identities: Default::default(),
             orphan_only: false,
         }),
         ..Default::default()
@@ -103,6 +105,7 @@ fn reset_recovery_validator_rejects_enrolled_and_sweep_identity_mismatches() {
             public_key: Some(key_a.to_string()),
             extra_public_keys: Vec::new(),
             sweep_generations: vec![2],
+            sweep_identities: Default::default(),
             orphan_only: true,
         }),
         ..Default::default()
@@ -155,7 +158,7 @@ async fn missing_active_json_with_both_native_and_legacy_preserves_legacy_on_sto
     assert!(super::super::reset_state::plan_reset_intent(&mgr, super::ActionScope::for_generation(None)).is_err());
 
     let plan = super::super::reset_state::plan_reset_intent(&mgr, super::ActionScope::all_generations()).unwrap();
-    assert!(plan.is_legacy && plan.keys.contains(&legacy_key) && plan.keys.contains(&native_key));
+    assert!(plan.legacy_key == Some(legacy_key) && plan.keys.contains(&legacy_key) && plan.keys.contains(&native_key));
     super::super::reset_state::commit_reset_intent(&mgr, &plan).unwrap();
     mgr.wipe_stopped_generation(plan.generation).unwrap();
     assert!(!legacy.join("disk.img").exists() && !gen2.exists());
@@ -279,5 +282,124 @@ async fn removing_conflicting_machine_clears_cached_collision_and_retries_adopti
     assert_eq!(s.live.phase, yori_sandbox::SandboxPhase::Authenticating);
     assert!(s.migration_problems.is_empty());
     drop(s);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn orphan_generation_keys_are_blocked_from_host_admission_and_chat_roles() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-orphan-block-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let yori_home = root.join("yori");
+    std::fs::create_dir_all(&yori_home).unwrap();
+    let paths = yori_sandbox::SandboxPaths::for_daemon(
+        yori_home.clone(),
+        Some(root.join("app")),
+        None,
+        Some(root.clone()),
+        None,
+    );
+    let orphan_key = DeviceKey::generate().unwrap().public();
+    let mut cfg =
+        Config::new(Some(yori_home.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = yori_home;
+    let daemon = Daemon::start(cfg).await.unwrap();
+    daemon
+        .write_trust(move |t| {
+            t.add_device(orphan_key, "orphan-dev", yori_net::trust::Added::Pair, 1)?;
+            t.give(orphan_key, "orphan-mem", 9, yori_net::trust::TrustRole::Editor, None, 1)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let gen1 = paths.generation_dir(1);
+    std::fs::create_dir_all(&gen1).unwrap();
+    write_test_identity(&gen1.join("identity.json"), 1, &orphan_key);
+    let mgr = Arc::new(yori_sandbox::SandboxManager::with_provider(
+        paths,
+        Box::new(super::super::reset_state_tests::StubSupportedProvider),
+    ));
+    daemon.reconcile_legacy_sandbox_classification(&mgr).await;
+    assert!(daemon.identity.is_blocked_sandbox_key(&orphan_key) && daemon.identity.trusted(&orphan_key).is_none());
+    let roles = daemon.chat_roles(9).unwrap();
+    assert!(!roles.owners.contains(orphan_key.as_bytes()) && !roles.with_a_role.contains_key(orphan_key.as_bytes()));
+    assert!(daemon.sandbox.state.lock().unwrap().host_grant_warning_keys.contains(&orphan_key));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn swapped_or_wrong_gen_sweep_identities_fail_reset_planning_and_recovery() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-sweep-swap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let paths = yori_sandbox::SandboxPaths::for_daemon(root.join("yori"), None, None, Some(root.clone()), None);
+    let (key1, key2) = (DeviceKey::generate().unwrap().public(), DeviceKey::generate().unwrap().public());
+    let (gen1, gen2) = (paths.generation_dir(1), paths.generation_dir(2));
+    std::fs::create_dir_all(&gen1).unwrap();
+    std::fs::create_dir_all(&gen2).unwrap();
+    write_test_identity(&gen1.join("identity.json"), 1, &key2);
+    write_test_identity(&gen2.join("identity.json"), 2, &key1);
+    let mgr = yori_sandbox::SandboxManager::with_provider(
+        paths,
+        Box::new(super::super::reset_state_tests::StubSupportedProvider),
+    );
+    let swapped = yori_sandbox::ActiveState {
+        active_generation: None,
+        next_generation: 3,
+        intent: Some(yori_sandbox::LifecycleIntent::Resetting {
+            generation: 2,
+            public_key: Some(key2.to_string()),
+            extra_public_keys: vec![key1.to_string()],
+            sweep_generations: vec![1, 2],
+            sweep_identities: vec![(1, key1.to_string()), (2, key2.to_string())],
+            orphan_only: true,
+        }),
+        ..Default::default()
+    };
+    assert!(super::validate_reset_recovery_target(&mgr, &swapped).is_err());
+    write_test_identity(&gen1.join("identity.json"), 1, &key1);
+    write_test_identity(&gen2.join("identity.json"), 3, &key2);
+    assert!(super::super::reset_state::plan_reset_intent(&mgr, super::ActionScope::all_generations()).is_err());
+    assert!(super::validate_reset_recovery_target(&mgr, &swapped).is_err());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn all_gen_reset_restricts_legacy_loopback_cleanup_to_legacy_key() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-leg-loop-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (yori_home, app_home) = (root.join("yori"), root.join("app"));
+    std::fs::create_dir_all(&yori_home).unwrap();
+    let paths = yori_sandbox::SandboxPaths::for_daemon(
+        yori_home.clone(),
+        Some(app_home.clone()),
+        None,
+        Some(root.clone()),
+        None,
+    );
+    let (key1, leg_key) = (DeviceKey::generate().unwrap().public(), DeviceKey::generate().unwrap().public());
+    let mut cfg =
+        Config::new(Some(yori_home.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = yori_home;
+    let daemon = Daemon::start(cfg).await.unwrap();
+    daemon
+        .write_trust(move |t| {
+            t.add_machine(leg_key, "Legacy", &["127.0.0.1:41001".into()], yori_net::trust::Gives::Owner, 1)?;
+            t.add_machine(key1, "Other Local", &["127.0.0.1:41002".into()], yori_net::trust::Gives::Owner, 1)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (gen1, legacy) = (paths.generation_dir(1), app_home.join("sandbox/default"));
+    std::fs::create_dir_all(&gen1).unwrap();
+    std::fs::create_dir_all(&legacy).unwrap();
+    std::fs::write(legacy.join("disk.img"), b"leg").unwrap();
+    write_test_identity(&gen1.join("identity.json"), 1, &key1);
+    write_test_identity(&legacy.join("state.json"), 1, &leg_key);
+    let mgr = Arc::new(yori_sandbox::SandboxManager::with_provider(
+        paths,
+        Box::new(super::super::reset_state_tests::StubSupportedProvider),
+    ));
+    daemon.sandbox.state.lock().unwrap().manager = Some(mgr);
+    daemon.do_sandbox_reset(5, super::ActionScope::all_generations()).await.unwrap();
+    assert!(daemon.store(|t| t.machine(&leg_key).is_none() && t.machine(&key1).is_some()).unwrap());
     let _ = std::fs::remove_dir_all(&root);
 }

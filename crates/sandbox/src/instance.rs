@@ -46,6 +46,10 @@ pub enum LifecycleIntent {
         extra_public_keys: Vec<String>,
         #[serde(default)]
         sweep_generations: Vec<u64>,
+        /// Per-generation persisted public keys captured when the reset sweep
+        /// was confirmed, used on crash recovery to reject swapped directories.
+        #[serde(default)]
+        sweep_identities: Vec<(u64, String)>,
         #[serde(default)]
         orphan_only: bool,
     },

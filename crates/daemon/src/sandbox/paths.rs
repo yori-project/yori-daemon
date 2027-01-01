@@ -17,7 +17,8 @@ impl Daemon {
             // and never inherit desktop or environment legacy sandbox paths.
             return SandboxPaths::for_daemon(home.to_path_buf(), None, None, user_home, updater_dir);
         }
-        let is_default_home = home == self.config.places.home.join(".yori");
+        let is_default_home =
+            yori_sandbox::path_identity::paths_same_by_identity(home, &self.config.places.home.join(".yori"));
         let real_app_home =
             cfg!(target_os = "macos").then(|| self.config.places.home.join("Library/Application Support/Yori"));
         let real_cfg_home = env_path("XDG_CONFIG_HOME")
@@ -56,24 +57,5 @@ fn legacy_cfg_overlaps_real(candidate: &Path, real_cfg_home: &Path) -> bool {
 }
 
 fn path_inside_or_same(path: &Path, dir: &Path) -> bool {
-    let dir_res = resolve_existing_prefix(dir);
-    let path_res = resolve_existing_prefix(path);
-    path_res == dir_res || path_res.starts_with(&dir_res)
-}
-
-fn resolve_existing_prefix(path: &Path) -> PathBuf {
-    if let Ok(canon) = std::fs::canonicalize(path) {
-        return canon;
-    }
-    let (mut tail, mut cur) = (Vec::new(), path);
-    while let Some(name) = cur.file_name() {
-        tail.push(name.to_os_string());
-        let Some(parent) = cur.parent() else { break };
-        if let Ok(mut resolved) = std::fs::canonicalize(parent) {
-            tail.into_iter().rev().for_each(|p| resolved.push(p));
-            return resolved;
-        }
-        cur = parent;
-    }
-    path.to_path_buf()
+    yori_sandbox::path_identity::paths_overlap_by_identity(path, dir)
 }

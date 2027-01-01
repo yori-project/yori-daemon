@@ -120,21 +120,34 @@ impl Daemon {
 
     /// Reconcile `trust.json`'s `is_sandbox` flag on startup for an already-paired
     /// legacy v0.2.x loopback sandbox machine without granting any new pairing.
-    /// Blocks any persisted sandbox key from inbound host admission regardless
-    /// of whether an outbound machine entry is still present.
+    /// Blocks EVERY persisted sandbox key (active, legacy, and orphaned native
+    /// generations) from inbound host admission and new host/machine grants.
     pub(super) async fn reconcile_legacy_sandbox_classification(&self, mgr: &Arc<SandboxManager>) {
-        let (key, is_legacy) = match mgr.inspect_active_state() {
+        let (active_key, is_legacy) = match mgr.inspect_active_state() {
             Ok(active) => (resolve_persisted_sandbox_key(&active, mgr.paths()), active.legacy_dir.is_some()),
             Err(_) => (yori_sandbox::instance::discover_legacy_identity_key(mgr.paths()), true),
         };
-        let Some(key) = key else { return };
+        let mut all_keys = Vec::new();
+        for k in active_key.into_iter().chain(yori_sandbox::instance::discover_legacy_identity_key(mgr.paths())).chain(
+            mgr.all_persisted_generation_keys().into_iter().filter_map(|s| yori_sandbox::parse_public_key(&s).ok()),
+        ) {
+            if !all_keys.contains(&k) {
+                all_keys.push(k);
+            }
+        }
+        if all_keys.is_empty() {
+            return;
+        }
         let _one = self.trust.changing.lock().await;
-        self.identity.block_sandbox_key(Some(key));
-        self.sandbox.state.lock().unwrap().legacy_sandbox_key = Some(key);
-        self.warn_if_legacy_sandbox_has_host_grant(&key);
+        self.identity.block_sandbox_keys(all_keys.iter().copied());
+        for k in &all_keys {
+            self.warn_if_legacy_sandbox_has_host_grant(k);
+        }
+        let Some(key) = active_key else { return };
         if !is_legacy {
             return;
         }
+        self.sandbox.state.lock().unwrap().legacy_sandbox_key = Some(key);
         let (has_entry, loopback_only, already_sandbox) = self
             .store(|t| {
                 t.machine(&key).map_or((false, false, false), |m| {
@@ -173,8 +186,10 @@ impl Daemon {
         let hex = key.fingerprint().hex();
         log!(self.config.log, "yori: sandbox key {hex} also has host trust; blocking inbound admission");
         let mut s = self.sandbox.state.lock().unwrap();
-        s.host_grant_warning_key = Some(*key);
-        if !s.migration_problems.iter().any(|p| p.contains("host device or session-member")) {
+        if !s.host_grant_warning_keys.contains(key) {
+            s.host_grant_warning_keys.push(*key);
+        }
+        if !s.migration_problems.iter().any(|p| p.contains(&hex) && p.contains("host device or session-member")) {
             s.migration_problems.push(format!(
                 "sandbox key {hex} also has a host device or session-member grant; inbound host access is blocked — remove that grant with `yori trust rm {hex}`"
             ));
@@ -198,13 +213,17 @@ impl Daemon {
             );
             return Err(e);
         }
+        let legacy_key = is_legacy
+            .then(|| key.as_deref().or(active.enrolled_public_key.as_deref()))
+            .flatten()
+            .and_then(|k| yori_sandbox::parse_public_key(k).ok());
         let mut all_keys = std::collections::BTreeSet::new();
         for k in key.into_iter().chain(extra_keys).chain(active.enrolled_public_key.clone()) {
             all_keys.insert(k);
         }
         for key_str in all_keys {
             if let Ok(parsed) = yori_sandbox::parse_public_key(&key_str)
-                && let Err(e) = self.forget_sandbox_machine(parsed, is_legacy).await
+                && let Err(e) = self.forget_sandbox_machine(parsed, legacy_key == Some(parsed)).await
             {
                 log!(self.config.log, "yori: sandbox reset trust cleanup failed: {e:#}");
                 return Err(e);

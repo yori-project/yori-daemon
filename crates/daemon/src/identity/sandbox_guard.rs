@@ -51,10 +51,31 @@ impl SandboxGrantShape {
 }
 
 impl super::Identity {
+    /// Block a classified sandbox key from inbound host admission in memory
+    /// (`None` clears the in-memory block list, used by tests).
+    pub(crate) fn block_sandbox_key(&self, key: Option<PublicKey>) {
+        let mut guard = self.blocked_sandbox_keys.lock().unwrap();
+        match key {
+            Some(k) if !guard.contains(&k) => guard.push(k),
+            Some(_) => {}
+            None => guard.clear(),
+        }
+    }
+
+    /// Block multiple persisted sandbox keys (e.g. legacy + orphaned generations).
+    pub(crate) fn block_sandbox_keys(&self, keys: impl IntoIterator<Item = PublicKey>) {
+        let mut guard = self.blocked_sandbox_keys.lock().unwrap();
+        for k in keys {
+            if !guard.contains(&k) {
+                guard.push(k);
+            }
+        }
+    }
+
     /// Whether `key` is blocked from host authorization as a managed sandbox
     /// key (either persisted as `is_sandbox` in `trust.json` or blocked in memory).
     pub fn is_blocked_sandbox_key(&self, key: &PublicKey) -> bool {
-        if self.blocked_sandbox_key.lock().unwrap().as_ref() == Some(key) {
+        if self.blocked_sandbox_keys.lock().unwrap().contains(key) {
             return true;
         }
         self.read(|t| t.machine(key).is_some_and(|m| m.is_sandbox)).unwrap_or(false)
@@ -63,10 +84,10 @@ impl super::Identity {
     /// Who the trust store effectively gives a role in `session`, excluding
     /// any key blocked as a managed sandbox (persisted or in memory).
     pub fn effective_roles_in(&self, session: u64) -> Option<yori_net::trust::RolesIn> {
-        let blocked = *self.blocked_sandbox_key.lock().unwrap();
+        let blocked = self.blocked_sandbox_keys.lock().unwrap().clone();
         self.read(|t| {
             let mut roles = t.roles_in(session)?;
-            let allowed = |k: &PublicKey| blocked.as_ref() != Some(k) && !t.machine(k).is_some_and(|m| m.is_sandbox);
+            let allowed = |k: &PublicKey| !blocked.contains(k) && !t.machine(k).is_some_and(|m| m.is_sandbox);
             roles.owners.retain(allowed);
             roles.members.retain(|(k, _)| allowed(k));
             Some(roles)

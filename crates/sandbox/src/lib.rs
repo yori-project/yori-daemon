@@ -25,7 +25,7 @@ pub(crate) mod macos_locks;
 mod macos_runtime;
 mod migration;
 pub mod mounts;
-mod path_identity;
+pub mod path_identity;
 pub mod paths;
 pub mod protocol;
 pub mod provider;
@@ -147,13 +147,42 @@ impl SandboxManager {
         self.cancelled.store(false, std::sync::atomic::Ordering::SeqCst);
     }
 
-    /// Read the persisted public key for one specific generation, if valid.
-    pub fn generation_public_key(&self, gen_id: u64) -> Option<String> {
+    /// Load and validate `gen-<gen_id>/identity.json`, reporting `Corrupt` if
+    /// the stored generation number disagrees with `gen_id`.
+    pub fn load_generation_identity(&self, gen_id: u64) -> IdentityLoad {
         let id_path = self.paths.generation_dir(gen_id).join("identity.json");
         match load_persisted_identity_at(&id_path) {
+            IdentityLoad::Valid(id) if id.generation != gen_id => IdentityLoad::Corrupt(format!(
+                "sandbox generation gen-{gen_id} identity declares generation {}",
+                id.generation
+            )),
+            other => other,
+        }
+    }
+
+    /// Read the persisted public key for one specific generation, if valid and
+    /// matching `gen_id`.
+    pub fn generation_public_key(&self, gen_id: u64) -> Option<String> {
+        match self.load_generation_identity(gen_id) {
             IdentityLoad::Valid(id) => Some(id.public_key),
             IdentityLoad::Missing | IdentityLoad::Corrupt(_) => None,
         }
+    }
+
+    /// Read any valid persisted public key from `gen-<gen_id>/identity.json`
+    /// even if its generation field is mismatched (used only for defensive host
+    /// admission blocking).
+    pub fn all_persisted_generation_keys(&self) -> Vec<String> {
+        instance::find_existing_generations(&self.paths.instance_root())
+            .into_iter()
+            .filter_map(|gen_id| {
+                let id_path = self.paths.generation_dir(gen_id).join("identity.json");
+                match load_persisted_identity_at(&id_path) {
+                    IdentityLoad::Valid(id) => Some(id.public_key),
+                    IdentityLoad::Missing | IdentityLoad::Corrupt(_) => None,
+                }
+            })
+            .collect()
     }
 
     /// Collect any persisted public keys found inside orphaned `gen-*`

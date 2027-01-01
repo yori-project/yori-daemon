@@ -7,18 +7,26 @@ use yori_net::PublicKey;
 use yori_sandbox::SandboxPhase;
 
 impl Daemon {
-    /// Clear a resolved host device/member grant conflict and allow adoption to retry.
+    /// Clear resolved host device/member grant conflicts and allow adoption to retry.
     pub(super) fn clear_resolved_host_grant_conflict(&self) {
-        let Some(k) = self.sandbox.state.lock().unwrap().host_grant_warning_key else { return };
-        if !self.store(|t| t.device(&k).is_none() && t.member(&k).is_none()).unwrap_or(false) {
+        let keys = self.sandbox.state.lock().unwrap().host_grant_warning_keys.clone();
+        if keys.is_empty() {
             return;
         }
+        let still_conflicting: Vec<_> = keys
+            .into_iter()
+            .filter(|k| self.store(|t| t.device(k).is_some() || t.member(k).is_some()).unwrap_or(true))
+            .collect();
         let mut s = self.sandbox.state.lock().unwrap();
-        s.migration_problems.retain(|p| !p.contains("host device or session-member"));
-        s.host_grant_warning_key = None;
-        if s.auth_failure
-            .as_ref()
-            .is_some_and(|(_, m)| m.contains("collides with an existing trusted device or member"))
+        s.host_grant_warning_keys = still_conflicting.clone();
+        s.migration_problems.retain(|p| {
+            !p.contains("host device or session-member")
+                || still_conflicting.iter().any(|k| p.contains(&k.fingerprint().hex()))
+        });
+        if still_conflicting.is_empty()
+            && s.auth_failure
+                .as_ref()
+                .is_some_and(|(_, m)| m.contains("collides with an existing trusted device or member"))
         {
             (s.auth_failure, s.auth_failed_endpoint, s.auth_retry_after) = (None, None, None);
             if s.live.phase == SandboxPhase::IdentityMismatch {

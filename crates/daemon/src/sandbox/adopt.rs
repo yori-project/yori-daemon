@@ -25,10 +25,15 @@ impl Daemon {
     }
 
     fn still_needs_adopted_auth(&self, generation: u64, ep_key: &str) -> bool {
+        self.adopted_auth_matches(generation, ep_key, None)
+    }
+
+    fn adopted_auth_matches(&self, generation: u64, ep_key: &str, expected_rev: Option<u64>) -> bool {
         let s = self.sandbox.state.lock().unwrap();
         let current_ep =
             s.live.endpoint.as_ref().is_some_and(|ep| super::observer::endpoint_auth_key(generation, ep) == ep_key);
         !s.busy
+            && expected_rev.is_none_or(|rev| s.lifecycle_rev == rev)
             && current_ep
             && s.live.phase == SandboxPhase::Authenticating
             && s.authenticated.is_none()
@@ -104,7 +109,10 @@ impl Daemon {
         }
         if let Err(err) = self.enroll_verified_candidate(mgr, req, candidate).await {
             if err.to_string().contains("collides with an existing trusted device or member") {
-                self.sandbox.state.lock().unwrap().host_grant_warning_key = Some(candidate);
+                let mut s = self.sandbox.state.lock().unwrap();
+                if !s.host_grant_warning_keys.contains(&candidate) {
+                    s.host_grant_warning_keys.push(candidate);
+                }
             }
             self.apply_adopted_auth_error_locked(target, err);
         } else {
@@ -115,18 +123,7 @@ impl Daemon {
     }
 
     fn adopted_auth_still_current(&self, target: AdoptedTarget<'_>) -> bool {
-        let s = self.sandbox.state.lock().unwrap();
-        let current_ep = s
-            .live
-            .endpoint
-            .as_ref()
-            .is_some_and(|ep| super::observer::endpoint_auth_key(target.generation, ep) == target.ep_key);
-        !s.busy
-            && s.lifecycle_rev == target.expected_rev
-            && current_ep
-            && s.live.phase == SandboxPhase::Authenticating
-            && s.authenticated.is_none()
-            && s.auth_failed_endpoint.as_deref() != Some(target.ep_key)
+        self.adopted_auth_matches(target.generation, target.ep_key, Some(target.expected_rev))
     }
 
     async fn handle_adopted_auth_error(&self, target: AdoptedTarget<'_>, err: anyhow::Error) {

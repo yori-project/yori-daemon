@@ -754,6 +754,62 @@ class StagedArchiveCloneTests(unittest.TestCase):
             self.assertFalse(res["ok"], f"400 restored branches exceeding 65KB limit must fail, got: {res}")
             self.assertFalse(os.path.exists(dest))
 
+    def test_git_checkout_enforces_aggregate_write_budget_across_expanding_files(self):
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "ident-src")
+            os.makedirs(src)
+            subprocess.run(["git", "init", "-q", src], check=True)
+            with open(os.path.join(src, ".gitattributes"), "w", encoding="utf-8") as f:
+                f.write("*.txt ident\n")
+            payload = "$Id$\n" * 600  # ~3 KiB blob -> ~28 KiB expanded per file via ident filter
+            for name in ("a.txt", "b.txt"):
+                with open(os.path.join(src, name), "w", encoding="utf-8") as f:
+                    f.write(payload)
+            subprocess.run(["git", "-C", src, "add", "."], check=True)
+            subprocess.run(["git", "-C", src, "-c", "user.name=T", "-c", "user.email=t@e", "commit", "-qm", "init"], check=True)
+            bundle = os.path.join(tmp, "ident.bundle")
+            subprocess.run(["git", "-C", src, "bundle", "create", "-q", bundle, "HEAD", "--branches", "--tags"], check=True)
+
+            max_seen = 0
+            def observe(cmd, capture=True, timeout=None, opts=None):
+                nonlocal max_seen
+                res = _run_local_cmd(cmd, capture=capture, timeout=timeout, opts=opts)
+                if opts and opts.get("cwd_fd") is not None and "checkout-index" in cmd:
+                    size = vsock._dir_size_at(opts["cwd_fd"], "project", 10_000_000)
+                    if size is not None:
+                        max_seen = max(max_seen, size)
+                return res
+
+            # Aggregate expanded size (~56 KiB) exceeds 40 KiB budget; peak on-disk bytes must stay <= 40 KiB.
+            over_dest = os.path.join(tmp, "over")
+            over = vsock._clone_git_bundle(bundle, over_dest, observe, opts=vsock.CloneOptions(max_expanded=40_000))
+            self.assertFalse(over["ok"], f"multi-file ident expansion must fail budget, got: {over}")
+            self.assertIn("limit", over["error"])
+            self.assertLessEqual(max_seen, 40_000, f"checkout wrote {max_seen} bytes (> 40000 budget)")
+            self.assertFalse(os.path.exists(over_dest))
+
+            # Legitimate asymmetric repo where one file exceeds (remaining // batch_size) must still succeed via 1-by-1 fallback.
+            asym_src = os.path.join(tmp, "asym-src")
+            os.makedirs(asym_src)
+            subprocess.run(["git", "init", "-q", asym_src], check=True)
+            with open(os.path.join(asym_src, ".gitattributes"), "w", encoding="utf-8") as f:
+                f.write("*.txt ident\n")
+            with open(os.path.join(asym_src, "big.txt"), "w", encoding="utf-8") as f:
+                f.write("$Id$\n" * 1000)  # ~47 KiB expanded (> 80_000 // 3)
+            for name in ("s1.txt", "s2.txt"):
+                with open(os.path.join(asym_src, name), "w", encoding="utf-8") as f:
+                    f.write("tiny\n")
+            subprocess.run(["git", "-C", asym_src, "add", "."], check=True)
+            subprocess.run(["git", "-C", asym_src, "-c", "user.name=T", "-c", "user.email=t@e", "commit", "-qm", "init"], check=True)
+            asym_bundle = os.path.join(tmp, "asym.bundle")
+            subprocess.run(["git", "-C", asym_src, "bundle", "create", "-q", asym_bundle, "HEAD", "--branches", "--tags"], check=True)
+            ok_dest = os.path.join(tmp, "ok-asym")
+            ok_res = vsock._clone_git_bundle(asym_bundle, ok_dest, _run_local_cmd, opts=vsock.CloneOptions(max_expanded=90_000))
+            self.assertTrue(ok_res["ok"], ok_res)
+            self.assertTrue(os.path.isfile(os.path.join(ok_dest, "big.txt")))
+
 
 if __name__ == "__main__":
     unittest.main()

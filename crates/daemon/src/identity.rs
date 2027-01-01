@@ -43,8 +43,8 @@ pub struct Identity {
     problems: Mutex<Vec<String>>,
     /// The trust store, when it was found damaged and set aside.
     set_aside: Option<FileSetAside>,
-    /// Migrated legacy sandbox key blocked from inbound host admission in memory.
-    blocked_sandbox_key: Mutex<Option<PublicKey>>,
+    /// Sandbox keys blocked from inbound host admission and new host/machine grants in memory.
+    blocked_sandbox_keys: Mutex<Vec<PublicKey>>,
 }
 
 /// The trust store, as the daemon holds it.
@@ -147,7 +147,7 @@ impl Identity {
             notes: Mutex::new(Vec::new()),
             problems: Mutex::new(problems),
             set_aside,
-            blocked_sandbox_key: Mutex::new(None),
+            blocked_sandbox_keys: Mutex::new(Vec::new()),
         };
         (identity, said)
     }
@@ -231,14 +231,9 @@ impl Identity {
         self.trusted(key)
             .ok_or_else(|| anyhow::anyhow!("this machine doesn't trust your key {}", key.fingerprint().short()))
     }
-    /// Block a classified sandbox key from inbound host admission in memory.
-    pub(crate) fn block_sandbox_key(&self, key: Option<PublicKey>) {
-        *self.blocked_sandbox_key.lock().unwrap() = key;
-    }
-
     /// What the trust store gives `key` now, if anything.
     pub fn trusted(&self, key: &PublicKey) -> Option<Trusted> {
-        if self.blocked_sandbox_key.lock().unwrap().as_ref() == Some(key) {
+        if self.blocked_sandbox_keys.lock().unwrap().contains(key) {
             return None;
         }
         self.read(|t| trusted_in(t, key)).flatten()
@@ -264,11 +259,12 @@ impl Identity {
             Store::Read(t) => t.clone(),
             Store::LeftAlone(why) => bail!("{}", left_alone(why)),
         };
-        let blocked = *self.blocked_sandbox_key.lock().unwrap();
-        let before_blocked = blocked.as_ref().map(|k| sandbox_guard::SandboxGrantShape::capture(&copy, k));
+        let blocked = self.blocked_sandbox_keys.lock().unwrap().clone();
+        let before_blocked: Vec<_> =
+            blocked.iter().map(|k| (*k, sandbox_guard::SandboxGrantShape::capture(&copy, k))).collect();
         let result = change(&mut copy)?;
-        if let (Some(k), Some(prev)) = (blocked.as_ref(), before_blocked) {
-            prev.reject_additions(&copy, k)?;
+        for (k, prev) in before_blocked {
+            prev.reject_additions(&copy, &k)?;
         }
         // Said once the change is kept, never for one that wasn't.
         let said = std::mem::take(&mut copy.notes);

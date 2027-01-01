@@ -6,6 +6,7 @@
 use crate::clone_git::INHERITED_GIT_ENV;
 use crate::clone_git::{
     CLONE_STAGING_MARKER, CLONE_STAGING_MARKER_CONTENT, IsolatedGitDir, configure_isolated_git_cmd,
+    scan_for_hidden_index_flags,
 };
 use crate::clone_stream::{StreamBounds, scan_command_stdout_bounded, stream_command_bounded};
 use crate::provider::SandboxError;
@@ -321,14 +322,19 @@ fn reject_gitlinks(
     isolated: &IsolatedGitDir,
     opts: &StreamBounds,
 ) -> Result<(), SandboxError> {
-    for args in [&["ls-tree", "-r", "-z", "HEAD"][..], &["ls-files", "--stage", "-z"][..]] {
+    type GitScanFn = fn(&mut std::process::ChildStdout, &Path) -> Result<(), SandboxError>;
+    let checks: &[(&[&str], GitScanFn)] = &[
+        (&["ls-tree", "-r", "-z", "HEAD"], scan_for_gitlink_mode),
+        (&["ls-files", "--stage", "-z"], scan_for_gitlink_mode),
+        (&["ls-files", "-v", "-z"], scan_for_hidden_index_flags),
+    ];
+    for &(args, scanner) in checks {
         let mut cmd = Command::new("git");
         configure_isolated_git_cmd(&mut cmd, isolated.path());
         cmd.args(args);
         let bounds = StreamBounds { limit: 0, timeout: opts.timeout, cancelled: opts.cancelled.clone() };
-        let res = scan_command_stdout_bounded(&mut cmd, Some(source_dir), bounds, |stdout, _| {
-            scan_for_gitlink_mode(stdout, host_folder)
-        });
+        let res =
+            scan_command_stdout_bounded(&mut cmd, Some(source_dir), bounds, |stdout, _| scanner(stdout, host_folder));
         match res {
             Ok(()) => {}
             Err(SandboxError::Config(msg)) => return Err(SandboxError::Config(msg)),

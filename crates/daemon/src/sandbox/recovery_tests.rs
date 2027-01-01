@@ -181,6 +181,7 @@ async fn conflicting_orphan_only_reset_intent_with_matching_active_generation_is
             public_key: None,
             extra_public_keys: Vec::new(),
             sweep_generations: Vec::new(),
+            sweep_identities: Default::default(),
             orphan_only: true,
         }),
         ..Default::default()
@@ -213,6 +214,7 @@ async fn failed_reset_is_not_silently_completed_on_daemon_restart() {
             public_key: None,
             extra_public_keys: Vec::new(),
             sweep_generations: Vec::new(),
+            sweep_identities: Default::default(),
             orphan_only: false,
         }),
         last_operation: Some(yori_sandbox::OperationOutcome {
@@ -256,7 +258,7 @@ async fn resolved_host_grant_collision_clears_latched_failure_while_key_mismatch
         .unwrap();
     {
         let mut s = daemon.sandbox.state.lock().unwrap();
-        s.host_grant_warning_key = Some(sb_key);
+        s.host_grant_warning_keys = vec![sb_key];
         s.migration_problems.push("sandbox key also has a host device or session-member grant".into());
         s.auth_failed_endpoint = Some("1:127.0.0.1:41234:key".into());
         s.auth_failure = Some((
@@ -276,14 +278,14 @@ async fn resolved_host_grant_collision_clears_latched_failure_while_key_mismatch
     daemon.clear_resolved_host_grant_conflict();
     {
         let s = daemon.sandbox.state.lock().unwrap();
-        assert!(s.host_grant_warning_key.is_none());
+        assert!(s.host_grant_warning_keys.is_empty());
         assert!(s.auth_failed_endpoint.is_none() && s.auth_failure.is_none());
         assert_eq!(s.live.phase, yori_sandbox::SandboxPhase::Authenticating);
     }
     // A genuine guest key mismatch must remain permanently latched even when a host grant clears.
     {
         let mut s = daemon.sandbox.state.lock().unwrap();
-        s.host_grant_warning_key = Some(sb_key);
+        s.host_grant_warning_keys = vec![sb_key];
         s.auth_failed_endpoint = Some("1:127.0.0.1:41234:key".into());
         s.auth_failure = Some((
             yori_sandbox::SandboxPhase::IdentityMismatch,
@@ -321,6 +323,7 @@ fn fenced_reset_retry_does_not_inherit_prior_unconditional_orphan_sweep() {
             public_key: Some(key1.to_string()),
             extra_public_keys: vec![key2.to_string()],
             sweep_generations: vec![2],
+            sweep_identities: Default::default(),
             orphan_only: false,
         }),
         ..Default::default()

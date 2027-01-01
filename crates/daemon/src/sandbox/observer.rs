@@ -80,7 +80,8 @@ impl Daemon {
                 | SandboxPhase::SupervisorUnreachable
         );
         !s.busy
-            && (active_phase || (s.live.phase == SandboxPhase::IdentityMismatch && s.host_grant_warning_key.is_some()))
+            && (active_phase
+                || (s.live.phase == SandboxPhase::IdentityMismatch && !s.host_grant_warning_keys.is_empty()))
     }
 
     pub(super) async fn refresh_sandbox_from(&self, mgr: &Arc<SandboxManager>) {
@@ -351,7 +352,7 @@ fn apply_failed_endpoint_status(s: &mut SandboxRuntime, live: &mut SandboxStatus
 }
 
 pub(super) fn needs_background_adoption_state(s: &SandboxRuntime) -> bool {
-    let recoverable_conflict = s.live.phase == SandboxPhase::IdentityMismatch && s.host_grant_warning_key.is_some();
+    let recoverable_conflict = s.live.phase == SandboxPhase::IdentityMismatch && !s.host_grant_warning_keys.is_empty();
     s.supported
         && !s.busy
         && s.authenticated.is_none()

@@ -227,6 +227,7 @@ pub(super) fn validate_reset_recovery_target(mgr: &SandboxManager, active: &Acti
         public_key,
         extra_public_keys,
         sweep_generations,
+        sweep_identities,
         orphan_only,
     }) = &active.intent
     else {
@@ -240,7 +241,8 @@ pub(super) fn validate_reset_recovery_target(mgr: &SandboxManager, active: &Acti
     if active_matches {
         verify_active_reset_identity(mgr, active, *generation, public_key.as_deref())?;
     }
-    verify_sweep_reset_identities(mgr, public_key.as_deref(), extra_public_keys, sweep_generations)?;
+    let orphan_primary = (*orphan_only).then_some((*generation, public_key.as_deref()));
+    verify_sweep_reset_identities(mgr, orphan_primary, extra_public_keys, sweep_generations, sweep_identities)?;
     Ok(active_matches)
 }
 
@@ -325,14 +327,26 @@ pub(super) fn resolve_primary_reset_key(
 
 fn verify_sweep_reset_identities(
     mgr: &SandboxManager,
-    primary_key: Option<&str>,
+    orphan_primary: Option<(u64, Option<&str>)>,
     extra_keys: &[String],
     sweep_generations: &[u64],
+    sweep_identities: &[(u64, String)],
 ) -> Result<()> {
     for &gen_id in sweep_generations {
-        let Some(disk_key) = mgr.generation_public_key(gen_id) else { continue };
-        let known = primary_key == Some(disk_key.as_str()) || extra_keys.iter().any(|k| k == &disk_key);
-        if !known {
+        let disk_key = match mgr.load_generation_identity(gen_id) {
+            yori_sandbox::IdentityLoad::Valid(id) => id.public_key,
+            yori_sandbox::IdentityLoad::Corrupt(why) if why.contains("declares generation") => {
+                bail!("{why}; inspect active.json and run Reset disk again");
+            }
+            yori_sandbox::IdentityLoad::Missing | yori_sandbox::IdentityLoad::Corrupt(_) => continue,
+        };
+        let matches = if !sweep_identities.is_empty() {
+            sweep_identities.iter().find(|(id, _)| *id == gen_id).map(|(_, k)| k.as_str()) == Some(disk_key.as_str())
+        } else {
+            orphan_primary.is_some_and(|(g, k)| g == gen_id && k == Some(disk_key.as_str()))
+                || extra_keys.iter().any(|k| k == &disk_key)
+        };
+        if !matches {
             bail!(
                 "sandbox generation gen-{gen_id} identity does not match interrupted reset intent; inspect active.json and run Reset disk again"
             );

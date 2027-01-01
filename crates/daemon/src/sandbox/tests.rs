@@ -310,7 +310,7 @@ async fn missing_active_and_corrupt_orphan_identity_still_cleans_sandbox_trust()
 
     let mut plan = super::reset_state::PlannedReset {
         generation: None,
-        is_legacy: false,
+        legacy_key: None,
         keys: Vec::new(),
         state_to_commit: Some(super::reset_state::synthetic_recovery_reset_state(&mgr).unwrap()),
         sweep_unidentified_sandbox_machines: true,
@@ -327,7 +327,7 @@ async fn missing_active_and_corrupt_orphan_identity_still_cleans_sandbox_trust()
     ));
     let mk_scoped = |preserved_keys, preserved_has_unidentified| super::reset_state::PlannedReset {
         generation: Some(1),
-        is_legacy: false,
+        legacy_key: None,
         keys: Vec::new(),
         state_to_commit: None,
         sweep_unidentified_sandbox_machines: true,

@@ -80,6 +80,7 @@ async fn fenced_reset_reservation_persists_narrow_scope_before_crash_recovery() 
             public_key: Some(key1.to_string()),
             extra_public_keys: vec![key2.to_string()],
             sweep_generations: vec![2],
+            sweep_identities: Default::default(),
             orphan_only: false,
         }),
         ..Default::default()
@@ -220,6 +221,7 @@ fn conflicting_orphan_intent_alongside_active_generation_is_rejected() {
             public_key: None,
             extra_public_keys: Vec::new(),
             sweep_generations: vec![1],
+            sweep_identities: Default::default(),
             orphan_only: true,
         }),
         ..Default::default()
@@ -251,7 +253,7 @@ async fn host_grant_conflict_keeps_background_observer_and_unreachable_hides_pla
         s.busy = false;
         s.authenticated = None;
         s.auth_failed_endpoint = Some("1:127.0.0.1:41234:key".into());
-        s.host_grant_warning_key = Some(sb_key);
+        s.host_grant_warning_keys = vec![sb_key];
         s.live = yori_sandbox::SandboxStatus::with_phase(
             yori_sandbox::SandboxPhase::IdentityMismatch,
             "host grant conflict",

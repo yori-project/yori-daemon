@@ -362,6 +362,32 @@ fn parse_git_extension(key: &str, val: &str) -> Result<GitObjectFormat, SandboxE
     )))
 }
 
+/// Scan `git ls-files -v -z` output for `assume-unchanged` (lowercase tag) or
+/// `skip-worktree` (`S`) entries that hide local tracked edits from `git status`.
+pub(crate) fn scan_for_hidden_index_flags(
+    stdout: &mut std::process::ChildStdout,
+    host_folder: &Path,
+) -> Result<(), SandboxError> {
+    use std::io::{BufRead, BufReader};
+    let mut reader = BufReader::new(stdout);
+    let mut entry = Vec::new();
+    loop {
+        entry.clear();
+        let n = reader.read_until(0, &mut entry).map_err(|e| SandboxError::Io(format!("read git index: {e}")))?;
+        if n == 0 {
+            return Ok(());
+        }
+        if let Some(&tag) = entry.first()
+            && (tag.is_ascii_lowercase() || tag == b'S')
+        {
+            return Err(SandboxError::Config(format!(
+                "repository '{}' has index entries marked assume-unchanged or skip-worktree that hide local edits from git bundle; clear those flags first (or mount the folder read-write instead)",
+                host_folder.display()
+            )));
+        }
+    }
+}
+
 #[cfg(all(test, unix))]
 #[path = "clone_git_tests.rs"]
 mod tests;

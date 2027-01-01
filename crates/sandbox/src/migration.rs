@@ -206,7 +206,7 @@ fn reject_scratch_pointing_at_real_legacy(legacy_dir: &Path, paths: &SandboxPath
     if same_or_canonical(&paths.yori_home, &user_home.join(".yori")) {
         return Ok(());
     }
-    let real_res = resolve_prefix(&user_home.join("Library/Application Support/Yori"));
+    let real_app = user_home.join("Library/Application Support/Yori");
     let probes = [
         legacy_dir.to_path_buf(),
         legacy_dir.join("disk.img"),
@@ -227,9 +227,13 @@ fn reject_scratch_pointing_at_real_legacy(legacy_dir: &Path, paths: &SandboxPath
         legacy_dir.join("console.log"),
         legacy_dir.join("startup.err"),
     ];
-    for probe in probes {
-        let p = resolve_prefix(&probe);
-        if p == real_res || p.starts_with(&real_res) {
+    if crate::path_identity::paths_overlap_by_identity(legacy_dir, &real_app) {
+        return Err(SandboxError::Config(
+            "refusing to adopt legacy sandbox resolving into the real user Yori folder from a scratch YORI_HOME".into(),
+        ));
+    }
+    for probe in probes.into_iter().skip(1) {
+        if probe_overlaps_real_legacy(&probe, legacy_dir, &real_app)? {
             return Err(SandboxError::Config(
                 "refusing to adopt legacy sandbox resolving into the real user Yori folder from a scratch YORI_HOME"
                     .into(),
@@ -239,28 +243,24 @@ fn reject_scratch_pointing_at_real_legacy(legacy_dir: &Path, paths: &SandboxPath
     Ok(())
 }
 
-fn resolve_prefix(path: &Path) -> PathBuf {
-    if let Ok(c) = fs::canonicalize(path) {
-        return c;
-    }
-    let mut tail = Vec::new();
-    let mut cur = path;
-    while let Some(name) = cur.file_name() {
-        tail.push(name.to_os_string());
-        let Some(parent) = cur.parent() else { break };
-        if let Ok(mut res) = fs::canonicalize(parent) {
-            for part in tail.into_iter().rev() {
-                res.push(part);
-            }
-            return res;
-        }
-        cur = parent;
-    }
-    path.to_path_buf()
+fn probe_overlaps_real_legacy(probe: &Path, legacy_dir: &Path, real_app: &Path) -> Result<bool, SandboxError> {
+    let meta = match fs::symlink_metadata(probe) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(SandboxError::Io(format!("inspect {}: {e}", probe.display()))),
+    };
+    let target = if meta.file_type().is_symlink() {
+        let link = fs::read_link(probe).map_err(|e| SandboxError::Io(format!("readlink {}: {e}", probe.display())))?;
+        if link.is_absolute() { link } else { probe.parent().unwrap_or(legacy_dir).join(link) }
+    } else {
+        probe.to_path_buf()
+    };
+    Ok(crate::path_identity::paths_overlap_by_identity(probe, real_app)
+        || crate::path_identity::paths_overlap_by_identity(&target, real_app))
 }
 
 fn same_or_canonical(a: &Path, b: &Path) -> bool {
-    a == b || matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(ca), Ok(cb)) if ca == cb)
+    crate::path_identity::paths_same_by_identity(a, b)
 }
 
 fn check_no_orphaned_generations(

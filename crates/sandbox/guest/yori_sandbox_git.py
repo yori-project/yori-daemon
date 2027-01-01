@@ -83,13 +83,16 @@ def _collect_git_tree_entries(staging_fd: int, run_as_yori: Callable, limit: int
 
 
 def _next_checkout_batch(entries: list[tuple[int, bytes]], idx: int, remaining: int) -> tuple[list[bytes], int]:
-    batch, raw_sum, cap = [], 0, max(1, remaining // 4)
+    batch: list[bytes] = []
+    raw_sum, max_sz, cap = 0, 0, max(1, remaining // 4)
     while idx < len(entries) and len(batch) < CHECKOUT_BATCH_FILES:
         sz, path_b = entries[idx]
-        if batch and raw_sum + sz > cap:
+        next_n = len(batch) + 1
+        next_max = max(max_sz, sz)
+        if batch and (raw_sum + sz > cap or next_max * 4 > remaining // next_n):
             break
         batch.append(path_b)
-        raw_sum += sz
+        raw_sum, max_sz = raw_sum + sz, next_max
         idx += 1
     return batch, idx
 
@@ -104,15 +107,71 @@ def _batch_written_bytes(project_fd: int, batch: list[bytes]) -> int:
     return written
 
 
-def _checkout_batch_error(res) -> str:
+def _is_fsize_error(res) -> bool:
     stderr = clone_base._safe_text(res.stderr)
-    if res.returncode in (-signal.SIGXFSZ, 128 + signal.SIGXFSZ) or "unable to write file" in stderr or "File too large" in stderr:
+    return res.returncode in (-signal.SIGXFSZ, 128 + signal.SIGXFSZ) or "unable to write file" in stderr or "File too large" in stderr
+
+
+def _checkout_batch_error(res) -> str:
+    if _is_fsize_error(res):
         return "expanded git checkout exceeds 2 GiB limit"
-    return stderr or "git checkout failed"
+    return clone_base._safe_text(res.stderr) or "git checkout failed"
+
+
+def _run_checkout_index(staging_fd: int, batch: list[bytes], run_as_yori: Callable, fsize_limit: int, dl: float):
+    opts = {"cwd_fd": staging_fd, "input_bytes": b"\x00".join(batch) + b"\x00", "fsize_limit": max(0, fsize_limit)}
+    return clone_base._run_bounded(
+        run_as_yori,
+        ["git", "-c", "core.hooksPath=/dev/null", "-C", "project", "checkout-index", "--stdin", "-z", "-f"],
+        dl,
+        opts,
+    )
+
+
+def _materialize_one_by_one(fds: tuple[int, int], batch: list[bytes], run_as_yori: Callable, used: int, limit_dl: tuple[int, float]) -> tuple[int, str | None]:
+    staging_fd, project_fd = fds
+    max_expanded, dl = limit_dl
+    for path_b in batch:
+        remaining = max_expanded - used
+        if remaining < 0:
+            return used, "expanded git checkout exceeds 2 GiB limit"
+        res = _run_checkout_index(staging_fd, [path_b], run_as_yori, remaining, dl)
+        if res.returncode != 0:
+            return used, _checkout_batch_error(res)
+        used += _batch_written_bytes(project_fd, [path_b])
+        if used > max_expanded:
+            return used, "expanded git checkout exceeds 2 GiB limit"
+    return used, None
+
+
+def _unlink_batch_paths(project_fd: int, batch: list[bytes]) -> None:
+    for path_b in batch:
+        try:
+            os.unlink(os.fsdecode(path_b), dir_fd=project_fd)
+        except OSError:
+            pass
+
+
+def _materialize_batch(fds: tuple[int, int], batch: list[bytes], run_as_yori: Callable, used: int, limit_dl: tuple[int, float]) -> tuple[int, str | None]:
+    staging_fd, project_fd = fds
+    max_expanded, dl = limit_dl
+    remaining = max_expanded - used
+    # Bound aggregate writes across all files in `batch`: N * (remaining // N) <= remaining.
+    per_file_cap = remaining // max(1, len(batch))
+    res = _run_checkout_index(staging_fd, batch, run_as_yori, per_file_cap, dl)
+    if res.returncode != 0:
+        if len(batch) > 1 and _is_fsize_error(res):
+            _unlink_batch_paths(project_fd, batch)
+            return _materialize_one_by_one(fds, batch, run_as_yori, used, limit_dl)
+        return used, _checkout_batch_error(res)
+    used += _batch_written_bytes(project_fd, batch)
+    if used > max_expanded:
+        return used, "expanded git checkout exceeds 2 GiB limit"
+    return used, None
 
 
 def _materialize_git_batches(staging_fd: int, entries: list[tuple[int, bytes]], run_as_yori: Callable, used: int, limit_dl: tuple[int, float]) -> str | None:
-    max_expanded, dl = limit_dl
+    max_expanded, _dl = limit_dl
     project_fd = os.open("project", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=staging_fd)
     try:
         idx = 0
@@ -121,13 +180,9 @@ def _materialize_git_batches(staging_fd: int, entries: list[tuple[int, bytes]], 
             if remaining < 0:
                 return "expanded git checkout exceeds 2 GiB limit"
             batch, idx = _next_checkout_batch(entries, idx, remaining)
-            opts = {"cwd_fd": staging_fd, "input_bytes": b"\x00".join(batch) + b"\x00", "fsize_limit": remaining}
-            res = clone_base._run_bounded(run_as_yori, ["git", "-c", "core.hooksPath=/dev/null", "-C", "project", "checkout-index", "--stdin", "-z"], dl, opts)
-            if res.returncode != 0:
-                return _checkout_batch_error(res)
-            used += _batch_written_bytes(project_fd, batch)
-            if used > max_expanded:
-                return "expanded git checkout exceeds 2 GiB limit"
+            used, err = _materialize_batch((staging_fd, project_fd), batch, run_as_yori, used, limit_dl)
+            if err:
+                return err
         return None
     finally:
         os.close(project_fd)
