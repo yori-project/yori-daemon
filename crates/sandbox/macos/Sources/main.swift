@@ -177,6 +177,11 @@ struct YoriVmMain {
         check(!strictFilter.isBlocked(0x0101_0101), "unrelated public internet must remain reachable")
 
         check(DnsProxy.maxUdpReplyBytes == 1472, "UDP DNS truncation threshold must fit 1500-byte NIC MTU")
+        let dnsSynAck = TcpWire.buildSynAckSegment(
+            endpoints: TcpSegmentEndpoints(srcIp: LanFilterNet.gatewayIp, dstIp: LanFilterNet.guestIp, srcPort: 53, dstPort: 50001),
+            seq: 100, ack: 200, mss: 1440, windowScale: nil, window: UInt16(DnsProxy.maxTcpIncomingBytes)
+        )
+        check(readU16(dnsSynAck, 14) == UInt16(DnsProxy.maxTcpIncomingBytes), "TCP DNS SYN-ACK must advertise actual receive capacity")
         var clients = ActiveClientTable(maxClients: 2, ttl: 60)
         let tc0 = Date(timeIntervalSince1970: 5000)
         check(clients.record(1000, now: tc0) && clients.record(1001, now: tc0), "must admit up to maxClients")

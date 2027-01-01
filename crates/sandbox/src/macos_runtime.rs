@@ -58,9 +58,10 @@ pub(crate) struct LaunchSpecInput<'a> {
 pub(crate) fn prepare_launch_files(input: LaunchSpecInput<'_>, host: &HostIdentity) -> Result<PathBuf, SandboxError> {
     crate::image::create_private_dir(input.dir)?;
     create_config_if_absent(&input.paths.config_file(), input.config)?;
+    let seed_dir = SandboxPaths::seed_dir_in(input.dir);
+    crate::image::check_image_supports_host_key(&seed_dir, &host.public_key, &input.image.version)?;
     let disk = SandboxPaths::disk_image_in(input.dir);
     crate::image::ensure_instance_disk(&input.image.rootfs, &disk, input.config.disk_gib)?;
-    let seed_dir = SandboxPaths::seed_dir_in(input.dir);
     crate::image::stage_seed_dir_in(&seed_dir, input.config, host)?;
     crate::image::verify_image_supports_seed_keys(&seed_dir, &input.image.version)?;
     write_launch_spec(input)

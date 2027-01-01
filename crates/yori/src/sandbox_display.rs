@@ -52,13 +52,7 @@ fn print_human(state: &State) {
     if let Some(gen_id) = state.generation {
         println!("gen:     {gen_id}");
     }
-    let net_summary = match state.effective_network {
-        Some(live) if live != state.config.network => {
-            format!("{} (pending: {})", network_word(live), network_word(state.config.network))
-        }
-        Some(live) => network_word(live).to_string(),
-        None => network_word(state.config.network).to_string(),
-    };
+    let net_summary = format_network_summary(state);
     let res_summary = format_resource_summary(state);
     println!(
         "policy:  network={} resources={} disk={}GiB rosetta={}",
@@ -71,6 +65,30 @@ fn print_human(state: &State) {
     for p in &state.problems {
         println!("problem: {}", sanitize_terminal(p));
     }
+}
+
+fn format_network_summary(state: &State) -> String {
+    let configured = network_word(state.config.network);
+    match state.effective_network {
+        Some(live) if live != state.config.network => format!("{} (configured: {configured})", network_word(live)),
+        Some(live) => network_word(live).to_string(),
+        None if phase_may_have_running_vm(state.phase) => format!("unknown (configured: {configured})"),
+        None => configured.to_string(),
+    }
+}
+
+fn phase_may_have_running_vm(phase: Phase) -> bool {
+    matches!(
+        phase,
+        Phase::Running
+            | Phase::Starting
+            | Phase::Authenticating
+            | Phase::Stopping
+            | Phase::SupervisorUnreachable
+            | Phase::IdentityMismatch
+            | Phase::RecoveryRequired
+            | Phase::Error
+    )
 }
 
 fn format_resource_summary(state: &State) -> String {
@@ -216,5 +234,23 @@ mod tests {
             format_resource_summary(&clamped),
             "manual (4 vCPUs, 4096MiB RAM) (configured: manual 16 vCPUs, 32768MiB RAM)"
         );
+    }
+
+    #[test]
+    fn network_summary_marks_live_policy_unknown_when_vm_may_still_be_running() {
+        let mut unreachable = sample_state(ResourceMode::Auto, None);
+        unreachable.phase = Phase::SupervisorUnreachable;
+        unreachable.effective_network = None;
+        unreachable.config.network = NetworkMode::Offline;
+        assert_eq!(format_network_summary(&unreachable), "unknown (configured: offline)");
+
+        let mut off = unreachable.clone();
+        off.phase = Phase::Off;
+        assert_eq!(format_network_summary(&off), "offline");
+
+        let mut changed = unreachable;
+        changed.phase = Phase::Running;
+        changed.effective_network = Some(NetworkMode::Full);
+        assert_eq!(format_network_summary(&changed), "full (configured: offline)");
     }
 }

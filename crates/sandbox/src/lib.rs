@@ -207,12 +207,14 @@ impl SandboxManager {
         (cfg, problems)
     }
 
-    /// Validate configured mounts independently of fast config loading.
+    /// Validate configured mounts independently of fast config loading,
+    /// including pinned canonical-path checks so redirected symlinks surface
+    /// before restart.
     pub fn validate_mounts_problems(&self, cfg: &SandboxConfig) -> Vec<String> {
         cfg.mounts
             .iter()
             .filter_map(|m| {
-                mounts::validate_mount(m, &self.paths).err().map(|e| format!("mount '{}': {e}", m.guest_name))
+                mounts::validate_pinned_mount(m, &self.paths).err().map(|e| format!("mount '{}': {e}", m.guest_name))
             })
             .collect()
     }

@@ -160,6 +160,9 @@ pub(super) fn plan_reset_intent(mgr: &SandboxManager, expected_generation: Optio
     if !reset_generation_matches(&active, expected_generation) {
         bail!("sandbox generation changed; refresh and retry Reset disk");
     }
+    if !mgr.is_supported() {
+        bail!("sandbox reset is not supported on this host");
+    }
     let is_orphan_sweep = matches!(&active.intent, Some(LifecycleIntent::Resetting { orphan_only: true, .. }));
     if is_orphan_sweep {
         active.active_generation = None;

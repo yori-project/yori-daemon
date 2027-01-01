@@ -168,3 +168,69 @@ fn locate_helper_skips_non_executable_files_and_rejects_non_executable_only_cand
     assert_eq!(found, exec, "must skip non-executable candidate and pick executable helper");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn prepare_launch_files_checks_host_key_compat_before_growing_disk() {
+    let root = std::env::temp_dir().join(format!("yori-sb-compat-before-grow-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let paths = SandboxPaths::for_daemon(root.join("yori"), None, None, Some(root.clone()), None);
+    let gen1 = paths.generation_dir(1);
+    let seed_dir = SandboxPaths::seed_dir_in(&gen1);
+    fs::create_dir_all(&seed_dir).unwrap();
+    let disk = SandboxPaths::disk_image_in(&gen1);
+    let f = fs::File::create(&disk).unwrap();
+    f.set_len(2 * 1024 * 1024 * 1024).unwrap();
+    drop(f);
+    let old_host = yori_net::DeviceKey::generate().unwrap().public().to_string();
+    let new_host = yori_net::DeviceKey::generate().unwrap().public().to_string();
+    fs::write(seed_dir.join("host.pub"), format!("{old_host}\n")).unwrap();
+
+    let cfg = crate::SandboxConfig { disk_gib: 16, ..crate::SandboxConfig::default() };
+    let image = crate::image::BaseImageLayout {
+        version: "0.2.0-debian12".into(),
+        kernel: root.join("vmlinux"),
+        initrd: root.join("initrd"),
+        rootfs: root.join("rootfs"),
+    };
+    let host = crate::provider::HostIdentity { public_key: new_host, host_name: "mac".into(), linux_daemon_bin: None };
+    let err = crate::macos_runtime::prepare_launch_files(
+        crate::macos_runtime::LaunchSpecInput {
+            paths: &paths,
+            dir: &gen1,
+            generation: 1,
+            config: &cfg,
+            image: &image,
+            control_socket: SandboxPaths::control_socket_in(&gen1),
+        },
+        &host,
+    )
+    .expect_err("v0.2.0 image with rotated host key must fail before growing disk");
+    assert!(err.to_string().contains("0.3.0+"), "unexpected error: {err}");
+    assert_eq!(fs::metadata(&disk).unwrap().len(), 2 * 1024 * 1024 * 1024);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn validate_mounts_problems_reports_redirected_symlink_mount() {
+    let root = std::env::temp_dir().join(format!("yori-sb-diag-redir-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let (a, b) = (root.join("proj-a"), root.join("proj-b"));
+    fs::create_dir_all(&a).unwrap();
+    fs::create_dir_all(&b).unwrap();
+    let canon_a = fs::canonicalize(&a).unwrap();
+    let paths = SandboxPaths::for_daemon(root.join("yori"), None, None, Some(root.clone()), None);
+    let mgr = crate::SandboxManager::for_host(paths);
+    let cfg = crate::SandboxConfig {
+        mounts: vec![crate::config::MountSpec { host_path: canon_a.clone(), guest_name: "proj".into() }],
+        ..crate::SandboxConfig::default()
+    };
+    assert!(mgr.validate_mounts_problems(&cfg).is_empty());
+
+    fs::remove_dir(&canon_a).unwrap();
+    std::os::unix::fs::symlink(&b, &canon_a).unwrap();
+    let problems = mgr.validate_mounts_problems(&cfg);
+    assert_eq!(problems.len(), 1, "redirected symlink mount must surface in status problems: {problems:?}");
+    assert!(problems[0].contains("now resolves to"));
+    let _ = fs::remove_dir_all(&root);
+}

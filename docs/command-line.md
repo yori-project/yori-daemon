@@ -2896,3 +2896,26 @@ CLI start command). `yori mic --home <YORI_HOME>` is a hidden internal
 helper subcommand launched automatically by `yori-daemon` on Linux, just
 like `yori holder`. `yori history` exports coalesced `mic_used` metadata
 entries (`kind: "mic_used"`) in `--json` and human output.
+
+## Sandbox (local VM)
+
+Local owners on a supported host manage the daemon-owned Linux sandbox VM
+through `yori sandbox`:
+
+- `yori sandbox status [--json]`: live phase, generation, verified key
+  fingerprint, effective vs configured network and resource policy, mounted
+  folders, and active problems.
+- `yori sandbox start | stop | restart | repair | reset --yes`: lifecycle
+  controls. `reset --yes` wipes the mutable VM disk back to a fresh base
+  image while `repair` re-verifies or re-downloads the signed base image
+  without touching `disk.img`.
+- `yori sandbox config [--name NAME] [--network internet|offline|full]
+  [--resources auto|manual] [--cpus N] [--memory-mib N] [--disk-gib N]
+  [--rosetta true|false] [--json]`: update persisted sandbox policy.
+- `yori sandbox mount add <path> [--json]` / `yori sandbox mount rm <name>`:
+  mount a host folder read-write at `/workspace/<name>` inside the guest
+  (edits inside `/workspace/<name>` modify host files directly; restart
+  the sandbox to apply mount changes).
+- `yori sandbox clone <path> [--name NAME]`: package and copy a host folder
+  into `/home/yori/projects/<name>` on the guest's isolated disk (edits
+  there never touch host files).

@@ -84,7 +84,7 @@ pub enum SandboxSubcommand {
 /// Subcommands of `yori sandbox mount`.
 #[derive(Subcommand)]
 pub enum MountSubcommand {
-    /// Mount a host project folder into `/home/yori/projects/<name>`.
+    /// Mount a host project folder read-write into `/workspace/<name>` (edits modify host files; use `clone` for an isolated copy in `/home/yori/projects/<name>`).
     Add {
         /// Host directory to mount.
         path: PathBuf,

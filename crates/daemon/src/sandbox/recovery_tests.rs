@@ -45,7 +45,10 @@ fn fenced_reset_for_gen1_never_sweeps_unconfirmed_gen2_orphan() {
     let active = yori_sandbox::ActiveState { active_generation: Some(1), next_generation: 2, ..Default::default() };
     active.save(&paths.active_state_file()).unwrap();
 
-    let mgr = yori_sandbox::SandboxManager::for_host(paths.clone());
+    let mgr = yori_sandbox::SandboxManager::with_provider(
+        paths.clone(),
+        Box::new(super::reset_state_tests::StubSupportedProvider),
+    );
     let plan = super::reset_state::plan_reset_intent(&mgr, Some(1)).unwrap();
     super::reset_state::commit_reset_intent(&mgr, &plan).unwrap();
     let committed = mgr.active_state().unwrap();
@@ -265,7 +268,10 @@ fn fenced_reset_retry_does_not_inherit_prior_unconditional_orphan_sweep() {
     };
     active.save(&paths.active_state_file()).unwrap();
 
-    let mgr = yori_sandbox::SandboxManager::for_host(paths.clone());
+    let mgr = yori_sandbox::SandboxManager::with_provider(
+        paths.clone(),
+        Box::new(super::reset_state_tests::StubSupportedProvider),
+    );
     let plan = super::reset_state::plan_reset_intent(&mgr, Some(1)).unwrap();
     assert_eq!(plan.keys, vec![key1], "fenced retry for gen 1 must not inherit gen 2's key");
     super::reset_state::commit_reset_intent(&mgr, &plan).unwrap();

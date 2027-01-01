@@ -9,10 +9,10 @@ final class DnsProxy: @unchecked Sendable {
     private static let maxInFlightDns = 64
     private static let maxTcpSessions = 32
     private static let maxTcpQueryBytes = 4096
+    static let maxTcpIncomingBytes = maxTcpQueryBytes * 4
     static let maxUdpReplyBytes = LanFilterNet.virtualNicMtu - 28 // 1500 MTU - 20 IPv4 - 8 UDP
     private static let maxTcpReplyBytes = 65_535; private static let maxTcpSendBufBytes = 128 * 1024
-    private static let tcpSessionTimeout: TimeInterval = 5.0
-    private static let tcpRtoSeconds: TimeInterval = 0.25
+    private static let tcpSessionTimeout: TimeInterval = 5.0; private static let tcpRtoSeconds: TimeInterval = 0.25
 
     private let queue: DispatchQueue
     private let gatewayIp: UInt32
@@ -40,6 +40,7 @@ final class DnsProxy: @unchecked Sendable {
         var finSent = false
         var lastSendAt = Date()
         var lastActivity = Date()
+        func recvWindow() -> UInt16 { UInt16(max(0, min(65_535, DnsProxy.maxTcpIncomingBytes - incoming.count))) }
 
         init(guestPort: UInt16, mss: Int, hostSeq: UInt32, guestNextSeq: UInt32, guestWindow: UInt32) {
             self.guestPort = guestPort; self.mss = mss
@@ -129,7 +130,7 @@ final class DnsProxy: @unchecked Sendable {
         let payload = dataOffset < tcp.count ? Array(tcp[dataOffset...]) : []
         if !payload.isEmpty {
             if seq == session.guestNextSeq {
-                if session.incoming.count + payload.count > Self.maxTcpQueryBytes * 4 {
+                if session.incoming.count + payload.count > Self.maxTcpIncomingBytes {
                     resetTcpSession(guestPort: guestPort, session: session, ep: ep)
                     return
                 }
@@ -160,7 +161,7 @@ final class DnsProxy: @unchecked Sendable {
         let hostIsn = UInt32.random(in: 1...UInt32.max)
         let session = TcpDnsSession(guestPort: guestPort, mss: opts.mss, hostSeq: hostIsn &+ 1, guestNextSeq: synSeq &+ 1, guestWindow: rawWindow)
         tcpSessions[guestPort] = session
-        _ = sendIpPacket(ep.srcIp, ep.dstIp, 6, TcpWire.buildSynAckSegment(endpoints: ep, seq: hostIsn, ack: session.guestNextSeq, mss: UInt16(opts.mss), windowScale: nil))
+        _ = sendIpPacket(ep.srcIp, ep.dstIp, 6, TcpWire.buildSynAckSegment(endpoints: ep, seq: hostIsn, ack: session.guestNextSeq, mss: UInt16(opts.mss), windowScale: nil, window: UInt16(Self.maxTcpIncomingBytes)))
     }
 
     private func processTcpAck(guestPort: UInt16, session: TcpDnsSession, ack: UInt32, ep: TcpSegmentEndpoints) {
@@ -188,6 +189,7 @@ final class DnsProxy: @unchecked Sendable {
         guard session.incoming.count >= 2 + qlen else { return }
         let query = TcpWire.sliceData(session.incoming, offset: 2, length: qlen)
         session.incoming.removeFirst(2 + qlen)
+        _ = sendTcpSegment(ep: ep, session: session, seq: session.hostNextSeq, flags: TcpWire.flagAck, payload: [])
         session.queryInFlight = true
         let guestPort = session.guestPort
         guard inFlightDns < Self.maxInFlightDns else {
@@ -302,17 +304,14 @@ final class DnsProxy: @unchecked Sendable {
     }
 
     private func sendTcpSegment(ep: TcpSegmentEndpoints, session: TcpDnsSession, seq: UInt32, flags: UInt8, payload: [UInt8]) -> Bool {
-        sendIpPacket(ep.srcIp, ep.dstIp, 6, TcpWire.buildDataSegment(endpoints: ep, seq: seq, ack: session.guestNextSeq, flags: flags, window: 65_535, payload: payload))
+        sendIpPacket(ep.srcIp, ep.dstIp, 6, TcpWire.buildDataSegment(endpoints: ep, seq: seq, ack: session.guestNextSeq, flags: flags, window: session.recvWindow(), payload: payload))
     }
 
     private func resetTcpSession(guestPort: UInt16, session: TcpDnsSession, ep: TcpSegmentEndpoints) {
         _ = sendIpPacket(ep.srcIp, ep.dstIp, 6, TcpWire.buildRstSegment(endpoints: ep, ack: session.guestNextSeq, seq: session.hostNextSeq))
         removeSession(guestPort)
     }
-
-    private func removeSession(_ guestPort: UInt16) {
-        tcpSessions.removeValue(forKey: guestPort); stopRetransmitTimerIfIdle()
-    }
+    private func removeSession(_ guestPort: UInt16) { tcpSessions.removeValue(forKey: guestPort); stopRetransmitTimerIfIdle() }
 
     private func pruneStaleTcpSessions() {
         let cutoff = Date().addingTimeInterval(-Self.tcpSessionTimeout)

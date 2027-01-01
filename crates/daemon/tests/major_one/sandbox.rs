@@ -146,25 +146,25 @@ async fn reset_is_refused_on_unsupported_host_without_deleting_disk() {
 
     let daemon = daemon_in(&home).await;
     let mut owner = One::let_in_listing(&daemon, LetIn::Granted(Grant::Machine), 1 << 20, &SANDBOX).await;
-    let mut watcher = One::let_in_listing(&daemon, LetIn::Granted(Grant::Machine), 1 << 20, &SANDBOX).await;
-    let ServerMsg::Sandbox { reply: Reply::State(_), .. } = ask(&mut watcher, Ask::Watch).await else {
-        panic!("expected initial watch state");
-    };
-    let ServerMsg::Sandbox { reply: Reply::Accepted { operation_id }, .. } =
-        ask(&mut owner, Ask::Action { kind: OperationKind::ResetDisk, expected_generation: None }).await
-    else {
-        panic!("expected accepted operation");
-    };
-    watcher
-        .until_on(0, |msg| {
-            matches!(
-                msg,
-                ServerMsg::Sandbox { id: 0, reply: Reply::State(s) }
-                if s.last_operation.as_ref().is_some_and(|o| o.id == operation_id && !o.ok)
-            )
-        })
-        .await;
+    let reply = ask(&mut owner, Ask::Action { kind: OperationKind::ResetDisk, expected_generation: None }).await;
+    assert!(
+        matches!(reply, ServerMsg::Error { .. }),
+        "unsupported ResetDisk must be refused before reservation: {reply:?}"
+    );
     assert!(disk.is_file(), "unsupported host must never delete disk.img on ResetDisk");
+    let active = yori_sandbox::ActiveState::load(&home.0.join("sandbox/instances/default/active.json"))
+        .unwrap()
+        .expect("active.json must remain intact");
+    assert_eq!(active.active_generation, Some(1));
+    assert!(active.intent.is_none(), "unsupported reset must NOT persist Resetting intent");
+    let ServerMsg::Sandbox { reply: Reply::State(st), .. } = ask(&mut owner, Ask::Watch).await else {
+        panic!("expected sandbox state");
+    };
+    assert_eq!(
+        st.phase,
+        yori_proto::sandbox::Phase::Unsupported,
+        "status must stay unsupported, not recovery_required"
+    );
 }
 
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]

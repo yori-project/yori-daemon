@@ -6,7 +6,7 @@ use std::sync::Arc;
 use yori_net::DeviceKey;
 use yori_net::trust::Gives;
 
-struct StubSupportedProvider;
+pub(super) struct StubSupportedProvider;
 impl yori_sandbox::SandboxProvider for StubSupportedProvider {
     fn recipe(&self) -> yori_sandbox::RecipeKind {
         yori_sandbox::RecipeKind::MacOsVirtualization

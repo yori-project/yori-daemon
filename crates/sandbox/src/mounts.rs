@@ -8,20 +8,27 @@ use crate::provider::SandboxError;
 use std::fs;
 use std::path::Path;
 
+/// Validate a single persisted mount, requiring `mount.host_path` to still
+/// resolve to the exact canonical directory originally approved.
+pub fn validate_pinned_mount(mount: &MountSpec, paths: &SandboxPaths) -> Result<std::path::PathBuf, SandboxError> {
+    let canonical = validate_mount(mount, paths)?;
+    if canonical != mount.host_path {
+        return Err(SandboxError::Config(format!(
+            "mount '{}' now resolves to '{}'; remove and re-add the mount to confirm",
+            mount.host_path.display(),
+            canonical.display()
+        )));
+    }
+    Ok(canonical)
+}
+
 /// Validate every mount in `mounts`, requiring each persisted `host_path` to
 /// still resolve to the exact canonical directory originally approved (rejecting
 /// symlink redirections and duplicate targets).
 pub fn validate_pinned_mounts(mounts: &[MountSpec], paths: &SandboxPaths) -> Result<(), SandboxError> {
     let mut seen_paths = std::collections::BTreeSet::new();
     for mount in mounts {
-        let canonical = validate_mount(mount, paths)?;
-        if canonical != mount.host_path {
-            return Err(SandboxError::Config(format!(
-                "mount '{}' now resolves to '{}'; remove and re-add the mount to confirm",
-                mount.host_path.display(),
-                canonical.display()
-            )));
-        }
+        let canonical = validate_pinned_mount(mount, paths)?;
         if !seen_paths.insert(canonical) {
             return Err(SandboxError::Config(format!("duplicate mount folder '{}'", mount.host_path.display())));
         }

@@ -231,7 +231,11 @@ async fn legacy_sandbox_key_is_blocked_without_machine_entry_and_refused_reset_l
         })
         .await
         .unwrap();
-    let mgr = daemon.sandbox_manager().unwrap();
+    let mgr = Arc::new(yori_sandbox::SandboxManager::with_provider(
+        paths,
+        Box::new(super::reset_state_tests::StubSupportedProvider),
+    ));
+    daemon.sandbox.state.lock().unwrap().manager = Some(mgr.clone());
     daemon.reconcile_legacy_sandbox_classification(&mgr).await;
     assert!(daemon.identity.trusted(&sb_key).is_none(), "persisted sandbox key must be blocked even without machine");
     let hex = sb_key.fingerprint().hex();

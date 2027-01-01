@@ -61,7 +61,8 @@ enum TcpWire {
         seq: UInt32,
         ack: UInt32,
         mss: UInt16,
-        windowScale: UInt8?
+        windowScale: UInt8?,
+        window: UInt16 = 65535
     ) -> [UInt8] {
         let headerLen = windowScale != nil ? 28 : 24
         var seg = [UInt8](repeating: 0, count: headerLen)
@@ -71,7 +72,7 @@ enum TcpWire {
         writeU32(&seg, 8, ack)
         seg[12] = UInt8((headerLen / 4) << 4)
         seg[13] = flagSyn | flagAck
-        writeU16(&seg, 14, 65535)
+        writeU16(&seg, 14, window)
         seg[20] = 2
         seg[21] = 4
         writeU16(&seg, 22, mss)

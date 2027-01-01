@@ -218,3 +218,95 @@ async fn restart_revalidates_config_after_image_download_before_stopping_vm() {
     assert!(!stop_called.load(Ordering::SeqCst), "restart must NOT stop working VM when revalidation fails");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn restart_honors_permission_revocation_made_during_vm_stop() {
+    struct RevokeDuringStopProvider {
+        cfg_path: std::path::PathBuf,
+        launched_network: Arc<std::sync::Mutex<Option<yori_sandbox::NetworkMode>>>,
+        launched_mounts: Arc<std::sync::Mutex<Option<usize>>>,
+    }
+    impl SandboxProvider for RevokeDuringStopProvider {
+        fn recipe(&self) -> RecipeKind {
+            RecipeKind::MacOsVirtualization
+        }
+        fn is_supported(&self) -> bool {
+            true
+        }
+        fn status(&self) -> SandboxStatus {
+            SandboxStatus::off()
+        }
+        fn preflight_start(&self, _config: &SandboxConfig) -> Result<(), SandboxError> {
+            Ok(())
+        }
+        fn ensure_base_image_with_progress(
+            &self,
+            _on_progress: &mut dyn FnMut(yori_sandbox::SandboxProgress),
+        ) -> Result<Option<BaseImageLayout>, SandboxError> {
+            Ok(None)
+        }
+        fn start(&self, config: &SandboxConfig, _host: &HostIdentity) -> Result<SandboxStatus, SandboxError> {
+            *self.launched_network.lock().unwrap() = Some(config.network);
+            *self.launched_mounts.lock().unwrap() = Some(config.mounts.len());
+            Err(SandboxError::HelperFailed("stop after capturing launch config".into()))
+        }
+        fn stop(&self) -> Result<SandboxStatus, SandboxError> {
+            // Another owner revokes Full network and removes the mount while VM is stopping.
+            std::fs::write(&self.cfg_path, "enabled = true\nnetwork = \"offline\"\n").unwrap();
+            Ok(SandboxStatus::off())
+        }
+        fn reset(&self) -> Result<SandboxStatus, SandboxError> {
+            unreachable!()
+        }
+        fn repair_base_image(&self) -> Result<SandboxStatus, SandboxError> {
+            unreachable!()
+        }
+        fn clone_project(&self, _: &std::path::Path, _: &str, _: &CloneTarget) -> Result<CloneOutcome, SandboxError> {
+            unreachable!()
+        }
+    }
+
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-restart-revoke-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (yori_home, proj) = (root.join("yori"), root.join("proj"));
+    std::fs::create_dir_all(&yori_home).unwrap();
+    std::fs::create_dir_all(&proj).unwrap();
+    let canon_proj = std::fs::canonicalize(&proj).unwrap();
+    let paths = yori_sandbox::SandboxPaths::for_daemon(yori_home.clone(), None, None, Some(root.clone()), None);
+    std::fs::create_dir_all(paths.sandbox_root()).unwrap();
+    std::fs::write(
+        paths.config_file(),
+        format!(
+            "enabled = true\nnetwork = \"full\"\n[[mounts]]\nhost_path = \"{}\"\nguest_name = \"proj\"\n",
+            canon_proj.display()
+        ),
+    )
+    .unwrap();
+
+    let mut cfg =
+        Config::new(Some(yori_home.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let launched_network = Arc::new(std::sync::Mutex::new(None));
+    let launched_mounts = Arc::new(std::sync::Mutex::new(None));
+    let provider = RevokeDuringStopProvider {
+        cfg_path: paths.config_file(),
+        launched_network: launched_network.clone(),
+        launched_mounts: launched_mounts.clone(),
+    };
+    daemon.sandbox.state.lock().unwrap().manager =
+        Some(Arc::new(yori_sandbox::SandboxManager::with_provider(paths, Box::new(provider))));
+
+    let _ = daemon.do_sandbox_restart().await;
+    assert_eq!(
+        *launched_network.lock().unwrap(),
+        Some(yori_sandbox::NetworkMode::Offline),
+        "replacement launch must honor Full -> Offline revocation made during stop"
+    );
+    assert_eq!(
+        *launched_mounts.lock().unwrap(),
+        Some(0),
+        "replacement launch must honor mount removal made during stop"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

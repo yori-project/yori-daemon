@@ -71,14 +71,10 @@ impl Daemon {
     }
 
     async fn do_sandbox_start(&self) -> Result<()> {
-        self.do_sandbox_start_with_image(None, None).await
+        self.do_sandbox_start_with_image(None).await
     }
 
-    async fn do_sandbox_start_with_image(
-        &self,
-        preverified: Option<BaseImageLayout>,
-        pinned_cfg: Option<SandboxConfig>,
-    ) -> Result<()> {
+    async fn do_sandbox_start_with_image(&self, preverified: Option<BaseImageLayout>) -> Result<()> {
         self.ensure_sandbox_unsealed()?;
         let mgr = self.sandbox_manager()?;
         if !mgr.is_supported() {
@@ -86,10 +82,7 @@ impl Daemon {
         }
         let preverified_image = self.resolve_start_image(&mgr, preverified).await?;
         let cfg_guard = self.sandbox.config_lock.clone().lock_owned().await;
-        let cfg = match pinned_cfg {
-            Some(cfg) => cfg,
-            None => self.load_and_persist_start_config(&mgr).await?,
-        };
+        let cfg = self.load_and_persist_start_config(&mgr).await?;
         let (expected_existing, host_key, host) = self.prepare_start_inputs(&mgr).await?;
         self.set_sandbox_progress(SandboxProgress::with_stage(ProgressStage::Booting, "Starting sandbox…"));
         let status = self
@@ -131,13 +124,12 @@ impl Daemon {
         Ok(cfg)
     }
 
-    async fn preflight_before_image_download(&self, mgr: &Arc<SandboxManager>) -> Result<SandboxConfig> {
+    async fn preflight_before_image_download(&self, mgr: &Arc<SandboxManager>) -> Result<()> {
         let _cfg_guard = self.sandbox.config_lock.lock().await;
         let cfg = self.load_latest_config_for_mutation(mgr).await?;
         let _ = self.prepare_start_inputs(mgr).await?;
-        let (m, check_cfg) = (mgr.clone(), cfg.clone());
-        tokio::task::spawn_blocking(move || m.preflight_start(&check_cfg).map_err(anyhow::Error::from)).await??;
-        Ok(cfg)
+        let m = mgr.clone();
+        tokio::task::spawn_blocking(move || m.preflight_start(&cfg).map_err(anyhow::Error::from)).await?
     }
 
     async fn verify_and_enroll_started(
@@ -286,11 +278,12 @@ impl Daemon {
         self.preflight_before_image_download(&mgr).await?;
         let preverified = self.ensure_base_image_blocking(mgr.clone()).await?;
         self.check_restart_host_key_compat(&mgr, preverified.as_ref()).await?;
-        // Revalidate and pin the latest config after image download so a
-        // concurrent edit (e.g., shrinking disk_gib) aborts before stopping the VM.
-        let pinned_cfg = self.preflight_before_image_download(&mgr).await?;
+        // Revalidate latest config after image download before stopping the VM;
+        // do_sandbox_start_with_image reloads under config_lock so any mount or
+        // network revocations made during stop are honored by the replacement VM.
+        self.preflight_before_image_download(&mgr).await?;
         self.do_sandbox_stop().await?;
-        self.do_sandbox_start_with_image(preverified, Some(pinned_cfg)).await
+        self.do_sandbox_start_with_image(preverified).await
     }
 
     async fn check_restart_host_key_compat(
